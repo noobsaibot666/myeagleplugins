@@ -41,7 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--output", type=Path,
-        default=ROOT / "dist" / f"pinterest-search-importer-{package['version']}.zip",
+        default=ROOT / "dist" / f"pinterest-search-importer-{package['version']}.eagleplugin",
     )
     destination = parser.parse_args().output
     assets = {}

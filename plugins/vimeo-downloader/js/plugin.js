@@ -124,7 +124,7 @@ function which(bin) {
     let out = "";
     child.stdout.on("data", (d) => (out += d.toString()));
     child.on("close", (code) => {
-      const found = out.trim().split("\n")[0];
+      const found = out.trim().split(/\r?\n/)[0].trim();
       resolve(code === 0 && found ? found : "");
     });
     child.on("error", () => resolve(""));

@@ -7,16 +7,17 @@ const vm = require("node:vm");
 const { URL } = require("node:url");
 const { EventEmitter } = require("node:events");
 
-function loadPlugin(spawn = () => {}) {
+function loadPlugin(spawn = () => {}, processMock = { platform: "win32", env: {} }) {
   const element = { addEventListener() {} };
   const context = {
     require: (name) => name === "child_process" ? { spawn } : require(name),
     URL,
+    process: processMock,
     document: { getElementById: () => element },
     eagle: { onPluginCreate() {}, onPluginShow() {}, onThemeChanged() {} },
   };
   return vm.runInNewContext(
-    fs.readFileSync(require.resolve("../js/plugin"), "utf8") + "\n({ isLikelyVimeoUrl, execYtDlp });",
+    fs.readFileSync(require.resolve("../js/plugin"), "utf8") + "\n({ isLikelyVimeoUrl, execYtDlp, which });",
     context,
   );
 }
@@ -46,4 +47,14 @@ test("yt-dlp output is framed independently per stream and flushed on close", as
   child.emit("close", 0);
   await done;
   assert.deepEqual(lines, [["password protected", true], ["/tmp/out.mp4", false]]);
+});
+
+test("which trims CRLF and takes the first matching binary path", async () => {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  const { which } = loadPlugin(() => child);
+  const pending = which("yt-dlp");
+  child.stdout.emit("data", "C:\\Tools\\yt-dlp.exe\r\nC:\\Other\\yt-dlp.exe\r\n");
+  child.emit("close", 0);
+  assert.equal(await pending, "C:\\Tools\\yt-dlp.exe");
 });

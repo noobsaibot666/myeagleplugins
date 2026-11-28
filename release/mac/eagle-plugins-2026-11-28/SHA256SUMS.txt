@@ -1,0 +1,4 @@
+754d20a0e0752fcd3a21f5d84e3ff7061a87a9a2367ce697f06a5f5e6024a767  Are.na Search Importer v0.4.1.eagleplugin
+8decec0a3b5062945ff04183f54d1b6e6bd92dfed218cd60d4259745fa486d90  Frame Set Search Importer v0.1.1.eagleplugin
+60885542fb47a11b5d951e14446023ba1f6b98c3728fcfc6d0c19bdc7a334eed  Pinterest Search Importer v2.6.0.eagleplugin
+8875877e962989ece74c5796534e7def7af17749fbd34eeaa06368ca26deb18a  Vimeo Downloader v0.1.1.eagleplugin
