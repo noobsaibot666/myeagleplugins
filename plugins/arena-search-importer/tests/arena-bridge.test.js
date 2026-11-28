@@ -177,3 +177,18 @@ test("compound words written apart still match", () => {
   assert.equal(matchRatio("ski-ergs.jpg", searchTokens("skierg")), 1);
   assert.equal(matchRatio("Ski Erg intervals", searchTokens("SkiErg")), 1);
 });
+
+test("a failed channel page is retried at the same page", async () => {
+  const pages = [];
+  const session = createArenaSearch("chairs", {
+    channel: { slug: "chairs", title: "Chairs" },
+    fetchImpl: async (url) => {
+      pages.push(new URL(url).searchParams.get("page"));
+      if (pages.length === 1) throw new Error("network failure");
+      return { ok: true, json: async () => ({ contents: [] }) };
+    },
+  });
+  await assert.rejects(session.next(), /network failure/);
+  await session.next();
+  assert.deepEqual(pages, ["1", "1"]);
+});

@@ -2,6 +2,7 @@
 "use strict";
 
 const https = require("node:https");
+const { setTimeout: delay } = require("node:timers/promises");
 
 /** @typedef {Partial<Record<"display"|"large"|"original"|"thumb", string>>} ImageVariants */
 /**
@@ -21,18 +22,22 @@ const MIN_REQUEST_INTERVAL_MS = 600;
 let requestChain = Promise.resolve();
 
 /** Serialize and space out API calls so normal browsing stays under Are.na's anonymous rate limit. */
-function requestJson(url) {
-  const run = requestChain.then(() => rawRequestJson(url));
-  requestChain = run.catch(() => {}).then(() => new Promise((resolve) => setTimeout(resolve, MIN_REQUEST_INTERVAL_MS)));
+function requestJson(url, signal = undefined) {
+  const run = requestChain.then(() => {
+    signal?.throwIfAborted();
+    return rawRequestJson(url, signal);
+  });
+  requestChain = run.then(() => delay(MIN_REQUEST_INTERVAL_MS), () => signal?.aborted ? undefined : delay(MIN_REQUEST_INTERVAL_MS));
   return run;
 }
 
-function rawRequestJson(url) {
+function rawRequestJson(url, signal) {
   return new Promise((resolve, reject) => {
-    const request = https.get(url, { headers: { Accept: "application/json", "User-Agent": USER_AGENT } }, (response) => {
+    const request = https.get(url, { signal, headers: { Accept: "application/json", "User-Agent": USER_AGENT } }, (response) => {
       let body = "";
       response.setEncoding("utf8");
       response.on("data", (chunk) => { body += chunk; });
+      response.once("error", fail);
       response.on("end", () => {
         clearTimeout(timer);
         resolve({
@@ -44,7 +49,8 @@ function rawRequestJson(url) {
       });
     });
     const timer = setTimeout(() => request.destroy(new Error("Are.na did not respond in time")), REQUEST_TIMEOUT_MS);
-    request.once("error", (error) => { clearTimeout(timer); reject(error); });
+    function fail(error) { clearTimeout(timer); reject(error); }
+    request.once("error", fail);
   });
 }
 
@@ -203,24 +209,23 @@ function buildChannelSearchUrl(query, per = 20) {
 }
 
 /** Channels whose titles match the query, best first. */
-async function searchChannels(query, fetchImpl = requestJson, tokens = searchTokens(query)) {
-  const payload = await getJson(fetchImpl, buildChannelSearchUrl(query));
-  return (Array.isArray(payload?.channels) ? payload.channels : [])
+async function searchChannels(query, fetchImpl = requestJson, tokens = searchTokens(query), signal = undefined) {
+  const payload = await getJson(fetchImpl, buildChannelSearchUrl(query), { signal });
+  if (!Array.isArray(payload?.channels)) throw new Error("Are.na returned an invalid channel search response.");
+  return payload.channels
     .map((channel) => normalizeChannel(channel, tokens))
     .filter(Boolean)
     .sort((a, b) => b.score - a.score);
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function getJson(fetchImpl, url, { retries = 2, baseDelayMs = 2500 } = {}) {
-  let response = await fetchImpl(url);
+async function getJson(fetchImpl, url, { retries = 2, baseDelayMs = 2500, signal = undefined } = {}) {
+  let response = await fetchImpl(url, signal);
   // Back off and retry when Are.na rate-limits instead of surfacing an error immediately.
   for (let attempt = 1; response.status === 429 && attempt <= retries; attempt++) {
     const wait = (Number(response.retryAfter) * 1000) || baseDelayMs * attempt;
     if (wait > 15000) break; // a long cooldown: tell the user instead of hanging
-    await sleep(wait);
-    response = await fetchImpl(url);
+    await delay(wait, undefined, { signal });
+    response = await fetchImpl(url, signal);
   }
   if (response.status === 429) {
     const seconds = Math.ceil(Number(response.retryAfter) || 0);
@@ -234,9 +239,10 @@ async function getJson(fetchImpl, url, { retries = 2, baseDelayMs = 2500 } = {})
 async function searchArena(query, page = 1, per = 20, fetchImpl = requestJson, options = {}) {
   if (!query?.trim()) throw new Error("Enter an Are.na search term.");
   if (typeof fetchImpl !== "function") throw new Error("Are.na search is unavailable in this Eagle version.");
-  const payload = await getJson(fetchImpl, buildSearchUrl(query, page, per));
+  const payload = await getJson(fetchImpl, buildSearchUrl(query, page, per), { signal: options.signal });
+  if (!Array.isArray(payload?.blocks)) throw new Error("Are.na returned an invalid block search response.");
   const tokens = searchTokens(query);
-  const results = (Array.isArray(payload?.blocks) ? payload.blocks : [])
+  const results = payload.blocks
     .map((block) => normalizeArenaBlock(block, { includePreviews: options.includePreviews }))
     .filter(Boolean)
     .filter((block) => matchRatio(`${block.matchText} ${block.author}`, tokens) >= (options.minMatch ?? 1))
@@ -253,11 +259,12 @@ async function searchArena(query, page = 1, per = 20, fetchImpl = requestJson, o
  * on Are.na the meaningful images usually live in curated channels whose
  * blocks are titled only by filename, so block search alone misses them.
  * @param {string} query
- * @param {{fetchImpl?: (url: string) => Promise<any>, channelLimit?: number, perChannelPage?: number, maxSearchPages?: number, includePreviews?: boolean, channel?: {slug: string, title: string}|null}} [options]
+ * @param {{fetchImpl?: (url: string) => Promise<any>, channelLimit?: number, perChannelPage?: number, maxSearchPages?: number, includePreviews?: boolean, signal?: AbortSignal, channel?: {slug: string, title: string}|null}} [options]
  */
 function createArenaSearch(query, options = {}) {
   const fetchImpl = options.fetchImpl || requestJson;
   const tokens = searchTokens(query);
+  const { signal } = options;
   const channelLimit = options.channelLimit ?? 8;
   const perChannelPage = options.perChannelPage ?? 24;
   const maxSearchPages = options.maxSearchPages ?? 12;
@@ -290,8 +297,8 @@ function createArenaSearch(query, options = {}) {
   };
 
   async function loadSearchPage() {
+    const page = await searchArena(query, searchPage + 1, 20, fetchImpl, { includePreviews, signal });
     searchPage++;
-    const page = await searchArena(query, searchPage, 20, fetchImpl, { includePreviews });
     if (!page.hasMore || searchPage >= maxSearchPages) searchDone = true;
     addChannels(page.channels);
     return page.results;
@@ -301,7 +308,6 @@ function createArenaSearch(query, options = {}) {
     const open = channels.filter((channel) => !channel.done && !channel.loading);
     if (!open.length) return [];
     const channel = open[cursor++ % open.length];
-    channel.page++;
     channel.loading = true;
     try {
       return await fetchChannelPage(channel);
@@ -311,8 +317,10 @@ function createArenaSearch(query, options = {}) {
   }
 
   async function fetchChannelPage(channel) {
-    const payload = await getJson(fetchImpl, buildChannelUrl(channel.slug, channel.page, perChannelPage));
-    const contents = Array.isArray(payload?.contents) ? payload.contents : [];
+    const payload = await getJson(fetchImpl, buildChannelUrl(channel.slug, channel.page + 1, perChannelPage), { signal });
+    if (!Array.isArray(payload?.contents)) throw new Error("Are.na returned an invalid channel response.");
+    const contents = payload.contents;
+    channel.page++;
     if (contents.length < perChannelPage) channel.done = true;
     return contents
       .map((block) => normalizeArenaBlock(block, { channel, includePreviews }))
@@ -332,19 +340,22 @@ function createArenaSearch(query, options = {}) {
         else failure = outcome.reason;
       }
     };
-    const firstBatch = searchPage === 0 && !channelSearchDone;
+    const firstBatch = !channelSearchDone;
     if (firstBatch && !options.channel) {
       // Block search and channel search run together so curated channels are known up front.
-      await settle([loadSearchPage, async () => { addChannels(await searchChannels(query, fetchImpl, tokens)); return []; }]);
-      channelSearchDone = true;
-      if (!channels.length && !batch.length && tokens.length > 1) {
+      await settle([...(searchDone ? [] : [loadSearchPage]), async () => {
+        addChannels(await searchChannels(query, fetchImpl, tokens, signal));
+        channelSearchDone = true;
+        return [];
+      }]);
+      if (!failure && !channels.length && !batch.length && tokens.length > 1) {
         // Nothing matches every term: fall back to the most specific single term, and say so.
         // Try the most specific terms first; use the first one that finds anything.
         const terms = [...new Set(String(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])].filter((term) => term.length >= 3).sort((a, b) => b.length - a.length);
-        for (const term of terms) {
+        for (const term of terms.slice(0, 3)) {
           const [blocks, related] = await Promise.allSettled([
-            searchArena(term, 1, 20, fetchImpl, { includePreviews }),
-            searchChannels(term, fetchImpl, searchTokens(term)),
+            searchArena(term, 1, 20, fetchImpl, { includePreviews, signal }),
+            searchChannels(term, fetchImpl, searchTokens(term), signal),
           ]);
           if (blocks.status === "fulfilled") batch = batch.concat(blocks.value.results);
           else failure = blocks.reason;
@@ -366,7 +377,7 @@ function createArenaSearch(query, options = {}) {
   }
 
   function hasMore() {
-    return !searchDone || channels.some((channel) => !channel.done);
+    return !searchDone || !channelSearchDone || channels.some((channel) => !channel.done);
   }
 
   function getChannels() {

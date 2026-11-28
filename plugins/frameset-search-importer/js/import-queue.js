@@ -71,6 +71,7 @@ function createImportQueue({ importer, concurrency = 3, onUpdate = (_status) => 
     enqueue: (frame) => add(frame, false),
     retry: (frame) => add(frame, true),
     clearHistory,
+    getUpdates: () => Array.from(entries.values(), ({ status }) => ({ ...status })),
     getCounts() {
       const counts = { imported: 0, queued: 0, failed: 0 };
       for (const { status } of entries.values()) {

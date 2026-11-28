@@ -7,13 +7,14 @@ function createResultsView({ grid, emptyState, resultCount, emptyTitle, emptyMes
     if (title) emptyTitle.textContent = title;
     if (message) emptyMessage.textContent = message;
   };
-  const render = (results) => {
+  const clear = () => {
     grid.replaceChildren();
     cards.clear();
-    resultCount.textContent = `${results.length} frame${results.length === 1 ? "" : "s"}`;
-    if (!results.length) { setEmpty(true); return; }
-    setEmpty(false);
+    resultCount.textContent = "0 frames";
+  };
+  const append = (results) => {
     for (const frame of results) {
+      if (cards.has(frame.frameId)) continue;
       const card = document.createElement("article");
       card.className = "result-card";
       card.dataset.frameId = frame.frameId;
@@ -38,6 +39,8 @@ function createResultsView({ grid, emptyState, resultCount, emptyTitle, emptyMes
       grid.append(card);
       cards.set(frame.frameId, action);
     }
+    resultCount.textContent = `${cards.size} frame${cards.size === 1 ? "" : "s"}`;
+    setEmpty(cards.size === 0);
   };
   const updateStatus = (status) => {
     const action = cards.get(status?.key || status?.frameId);
@@ -61,9 +64,14 @@ function createResultsView({ grid, emptyState, resultCount, emptyTitle, emptyMes
       action.setAttribute("aria-label", "Retry save to Eagle");
       action.title = status.error || "Retry save to Eagle";
       action.disabled = false;
+    } else {
+      action.textContent = "↓";
+      action.setAttribute("aria-label", "Save to Eagle");
+      action.title = "Save to Eagle";
+      action.disabled = false;
     }
   };
-  return { render, updateStatus, setEmpty };
+  return { append, clear, updateStatus, setEmpty };
 }
 
 module.exports = { createResultsView };

@@ -7,7 +7,7 @@ button { cursor: pointer; }
 .brand { display: flex; align-items: center; gap: 8px; min-width: 200px; color: #f4f4f4; font-weight: 600; white-space: nowrap; }
 .brand-mark { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 7px; background: #5576ff; color: #fff; font-size: 17px; font-weight: 800; }
 .search-form { display: flex; flex: 1 1 420px; gap: 7px; max-width: 720px; }
-#searchInput { width: 100%; height: 34px; padding: 0 12px; border: 1px solid #45474c; border-radius: 7px; background: #303237; color: #f5f5f5; outline: none; }
+#searchInput { min-width:0; width: 100%; height: 34px; padding: 0 12px; border: 1px solid #45474c; border-radius: 7px; background: #303237; color: #f5f5f5; outline: none; }
 #searchInput::placeholder { color: #96999f; }
 #searchInput:focus { border-color: #788eff; box-shadow: 0 0 0 2px #5576ff33; }
 .primary-button, .toolbar-button { height: 34px; padding: 0 12px; border: 1px solid #46484d; border-radius: 7px; background: #303237; color: #e7e8ea; }
@@ -43,3 +43,6 @@ button { cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 2px solid #7eb7ff; outline-offset: 2px; }
 [hidden] { display: none !important; }
 @media (max-width: 800px) { .brand { min-width: auto; } .brand span:last-child { display: none; } .target-label { display: none; } .results-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }
+
+.results-footer { display:block; width:100%; padding:6px 18px 22px; border:0; background:none; color:#8e9299; text-align:center; }
+.results-footer:not(:disabled) { color:#ffcf8a; cursor:pointer; text-decoration:underline; }

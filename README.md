@@ -4,14 +4,10 @@ Local dev environment for building [Eagle](https://eagle.cool) plugins. Docs: ht
 
 ## Plugins
 
-- [Pinterest Search Importer v2](plugins/pinterest-search-importer/README.md) —
-  keyword search in embedded Pinterest with an in-image **Download to Eagle**
-  action, selected-folder imports, metadata/tags, and session duplicate protection.
-  Compatible replacement implementation focused on Pinterest keyword search. Live
-  Eagle/Pinterest UI validation is required before publishing.
-- [Frame Set Search Importer](plugins/frameset-search-importer/README.md) —
-  native Frame Set keyword search with a 16:9-first results grid and one-click
-  still-frame imports into Eagle.
+- [Pinterest Search Importer](plugins/pinterest-search-importer/README.md) searches by keyword or by image with **Similar** on each image thumbnail.
+- [Are.na Search Importer](plugins/arena-search-importer/README.md) searches image blocks and curated channels.
+- [Frame Set Search Importer](plugins/frameset-search-importer/README.md) searches widescreen stills for one-click Eagle imports.
+- [Vimeo Downloader](plugins/vimeo-downloader/README.md) downloads Vimeo videos with yt-dlp and ffmpeg and imports them into Eagle.
 
 ## Layout
 
@@ -85,6 +81,7 @@ node ~/.claude/skills/eagle-skill/scripts/eagle-api-cli.js call get_app_info
 ## Linting / formatting
 
 ```bash
+npm test         # all plugin test suites
 npm run lint     # eslint plugins/
 npm run format    # prettier --write plugins/
 ```
@@ -117,4 +114,4 @@ python3 scripts/package-frameset-search-importer.py
 ```
 
 The Python 3.9+ packager creates a deterministic runtime-only Eagle plugin archive at
-`dist/frameset-search-importer-0.1.0.eagleplugin`.
+`dist/frameset-search-importer-<version>.eagleplugin`.

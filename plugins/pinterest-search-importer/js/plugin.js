@@ -10,7 +10,7 @@ const {
   getAdvanceResultsScript,
 } = require(fileURLToPath(new URL("js/pinterest-bridge.js", document.baseURI)));
 const { dedupePinterestResults } = require(fileURLToPath(new URL("js/native-results.js", document.baseURI)));
-const { getSearchApiScript, parseSearchApiResult } = require(fileURLToPath(new URL("js/pinterest-api.js", document.baseURI)));
+const { getSearchApiScript, getSimilarApiScript, parseSearchApiResult } = require(fileURLToPath(new URL("js/pinterest-api.js", document.baseURI)));
 const { createSessionState, reduceSessionState } = require(fileURLToPath(new URL("js/session-state.js", document.baseURI)));
 const { createResultsView } = require(fileURLToPath(new URL("js/native-results-view.js", document.baseURI)));
 
@@ -60,26 +60,31 @@ const pinterestView = /** @type {PinterestWebview} */ (
   document.getElementById("pinterestView")
 );
 let pluginReady = false;
-let guestReady = false;
 let sessionState = createSessionState();
-let currentResults = [];
-let resultPoll = null;
-let advanceInFlight = false;
-let lastAdvanceAt = 0;
-/** "unknown" until the JSON search path is tried; "dom" means fall back to page scraping. */
-let searchMode = "unknown";
-let searchGeneration = 0;
-/** @type {{query: string, bookmark: string|null, done: boolean, loading: boolean, started: boolean}|null} */
-let apiSearch = null;
-let apiFailures = 0;
+const refreshButton = /** @type {HTMLButtonElement} */ (document.getElementById("refreshSearchButton"));
+const backButton = document.getElementById("backToSearchButton");
+const SEARCH_KEY = "pinterest-search-importer:last-query";
 
-/** @param {string} text @param {boolean} [retry] */
-function setFooter(text, retry = false) {
+/** @typedef {ReturnType<typeof createSearch>} Search */
+function createSearch(query, pin = null) {
+  return {
+    query, pin, results: [], bookmark: /** @type {string|null} */ (null),
+    seenBookmarks: new Set(), mode: "api", loading: false, failed: false, done: false,
+    scrollTop: 0, emptyPages: 0,
+  };
+}
+/** @type {Search|null} */
+let activeSearch = null;
+/** @type {Search|null} */
+let keywordSearch = null;
+let guestNavigation = null;
+
+/** @param {string} text @param {boolean} [clickable] */
+function setFooter(text, clickable = false) {
   if (!resultsFooter) return;
   resultsFooter.hidden = !text;
   resultsFooter.textContent = text;
-  resultsFooter.className = `results-footer${retry ? " retry" : ""}`;
-  resultsFooter.disabled = !retry;
+  resultsFooter.disabled = !clickable;
 }
 let settings = { ...DEFAULT_SETTINGS };
 try {
@@ -109,6 +114,7 @@ const resultsView = resultsGrid ? createResultsView({
   emptyMessage,
   resultCount,
   onSave: (pin, action) => savePin(pin, action),
+  onSimilar: (pin) => startSearch(activeSearch?.query || "", pin),
 }) : null;
 
 function renderSessionState() {
@@ -128,13 +134,14 @@ function applySessionEvent(event) {
 
 async function savePin(pin, action) {
   if (!pluginReady) return;
-  const job = { ...pin, targetFolderIds: getCurrentTargetFolderIds(eagle), settings: { ...settings }, searchTerm: searchInput?.value.trim() || "" };
+  const job = { ...pin, targetFolderIds: getCurrentTargetFolderIds(eagle), settings: { ...settings }, searchTerm: activeSearch?.query || "" };
+  const retry = action.classList.contains("retry");
   action.disabled = true;
   action.className = "result-card-action saving";
   action.textContent = "…";
   action.setAttribute("aria-label", "Saving to Eagle");
   action.title = "Saving to Eagle";
-  await importQueue.enqueue(job);
+  await (retry ? importQueue.retry(job) : importQueue.enqueue(job));
 }
 
 function renderSettings() {
@@ -213,11 +220,11 @@ function updateCounts() {
 
 /** @param {object} status */
 function sendStatus(status) {
-  if (!pluginReady || !guestReady || !isPinterestPage()) return;
+  if (!pluginReady || !isPinterestPage()) return;
   try {
     pinterestView.send("eagle-pinterest-import-status", status);
   } catch (_error) {
-    showFallback();
+    // The guest may be reloading; the native grid already received the update.
   }
 }
 
@@ -230,13 +237,6 @@ clearHistoryButton?.addEventListener("click", () => {
 
 function setStatus(text) {
   if (importStatus) importStatus.textContent = text;
-}
-
-function showFallback() {
-  applySessionEvent({ type: "probe", authenticated: false, required: true });
-  if (openPinterestButton) openPinterestButton.hidden = false;
-  if (searchButton) searchButton.disabled = true;
-  setStatus("Pinterest session needs attention.");
 }
 
 function supportsWebview() {
@@ -259,212 +259,205 @@ function isPinterestPage() {
   }
 }
 
-async function collectResults() {
-  if (searchMode === "api") return;
-  if (!pluginReady || !guestReady || !supportsWebview() || !isPinterestPage()) return;
+/** Bound host calls as well as the fetch running inside the webview. */
+async function withTimeout(operation, timeout = 15000) {
+  let timer;
   try {
-    const payload = /** @type {{results?: unknown[], authenticated?: boolean, required?: boolean}} */ (await pinterestView.executeJavaScript(getCollectResultsScript()));
-    if (!payload || typeof payload !== "object") return;
-    applySessionEvent({ type: "probe", authenticated: payload.authenticated === true, required: payload.required === true });
-    if (Array.isArray(payload.results) && payload.results.length) {
-      const nextResults = dedupePinterestResults([...currentResults, ...payload.results], searchInput?.value.trim() || "");
-      const changed = nextResults.length !== currentResults.length || nextResults.some((result, index) => result.pinId !== currentResults[index]?.pinId);
-      currentResults = nextResults;
-      if (changed) { resultsView?.render(currentResults); setFooter(""); }
-      if (resultsSubtitle) resultsSubtitle.textContent = "Save any Pin directly into your current Eagle library.";
-    } else if (sessionState.status === "required") {
-      resultsView?.setEmpty(true, "Sign in to Pinterest", "Use the compact sign-in action above to continue.");
-    }
-  } catch (_error) {
-    setStatus("Pinterest results are still loading…");
+    return await Promise.race([operation, new Promise((_resolve, reject) => {
+      timer = window.setTimeout(() => reject(new Error("Pinterest did not respond in time.")), timeout);
+    })]);
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
-function stopResultPolling() {
-  if (resultPoll) window.clearInterval(resultPoll);
-  resultPoll = null;
-}
-
-function startResultPolling() {
-  stopResultPolling();
-  resultPoll = window.setInterval(() => void collectResults(), 1500);
-}
-
-/** True when fewer than ~1.5 screens of results remain below the viewport. */
 function needsMoreResults() {
   const panel = /** @type {HTMLElement} */ (resultsPanel);
-  if (!panel) return false;
-  const threshold = Math.max(Number(panel.clientHeight) * 1.5, 900);
-  return Number(panel.scrollTop) + Number(panel.clientHeight) >= Number(panel.scrollHeight) - threshold;
+  return panel && panel.scrollTop + panel.clientHeight >= panel.scrollHeight - Math.max(panel.clientHeight, 600);
 }
 
-/**
- * Loads the next page through Pinterest's JSON search resource.
- * Returns false when that path is unusable so the caller can fall back.
- */
-async function loadApiPage() {
-  const state = apiSearch;
-  if (!state || state.loading || state.done) return true;
-  if (!pluginReady || !guestReady || !supportsWebview() || !isPinterestPage()) return false;
-  const generation = searchGeneration;
+function appendResults(state, results) {
+  const count = state.results.length;
+  state.results = dedupePinterestResults([...state.results, ...results]);
+  resultsView?.append(state.results.slice(count));
+  for (const status of importQueue.getUpdates()) resultsView?.updateStatus(status);
+  return state.results.length - count;
+}
+
+function renderSearch(state) {
+  resultsView?.clear();
+  resultsView?.append(state.results);
+  for (const status of importQueue.getUpdates()) resultsView?.updateStatus(status);
+  if (resultsPanel) resultsPanel.scrollTop = state.scrollTop;
+  if (resultsTitle) resultsTitle.textContent = state.pin ? "Similar Pins" : state.query;
+  if (resultsSubtitle) resultsSubtitle.textContent = state.pin?.title || "Save Pins to your current Eagle library.";
+  if (backButton) backButton.hidden = !state.pin;
+  refreshButton.disabled = false;
+  renderSearchStatus(state);
+}
+
+function renderSearchStatus(state) {
+  if (state.loading) {
+    if (!state.results.length) resultsView?.setEmpty(true, state.pin ? "Finding similar Pins…" : "Searching Pinterest…", "Waiting for Pinterest results.");
+    setFooter(state.results.length ? "Loading more…" : "");
+    return;
+  }
+  if (state.failed) {
+    const signIn = sessionState.status === "required";
+    if (!state.results.length) resultsView?.setEmpty(true, signIn ? "Sign in to Pinterest" : "Couldn’t load Pinterest results",
+      signIn ? "Sign in above, then retry your search." : "Check your connection and try again.");
+    setFooter("Retry", true);
+    return;
+  }
+  if (!state.results.length) {
+    resultsView?.setEmpty(true, state.done ? (state.pin ? "No similar Pins found" : "No Pinterest results") : "No matching Pins on this page",
+      state.done ? (state.pin ? "Go back and try another Pin." : "Try a different or broader keyword.") : "More pages are available.");
+  }
+  setFooter(state.done ? (state.results.length ? "End of results" : "") : "Load more", !state.done);
+}
+
+function isCurrent(state) {
+  return state === activeSearch && (!signInPanel || signInPanel.hidden);
+}
+
+async function loadPinterestPage(state, advance = false) {
+  const url = buildSearchUrl(state.query);
+  if (advance && isPinterestPage() && new URL(pinterestView.getURL()).searchParams.get("q") === state.query) {
+    await withTimeout(pinterestView.executeJavaScript(getAdvanceResultsScript()));
+  } else {
+    await withTimeout(pinterestView.loadURL(url));
+  }
+  // The page can finish navigation before its lazy-loaded Pin cards appear.
+  for (let attempt = 0; attempt < 8 && isCurrent(state); attempt++) {
+    if (attempt || advance) await new Promise((resolve) => window.setTimeout(resolve, 500));
+    if (!isCurrent(state)) return;
+    if (!isPinterestPage()) throw new Error("Pinterest disconnected.");
+    const location = new URL(pinterestView.getURL());
+    const isSearchPage = location.pathname.startsWith("/search/pins") && location.searchParams.get("q") === state.query;
+    if (!isSearchPage && !/^\/(login|challenge|auth)(?:\/|$)/.test(location.pathname)) throw new Error("Pinterest changed pages.");
+    const payload = /** @type {{results?: unknown[], authenticated?: boolean, required?: boolean}} */ (
+      await withTimeout(pinterestView.executeJavaScript(getCollectResultsScript()))
+    );
+    if (!isCurrent(state)) return;
+    if (pinterestView.getURL() !== location.href) continue;
+    if (payload?.required || !isSearchPage) {
+      applySessionEvent({ type: "probe", required: true });
+      throw new Error("Sign in to Pinterest to continue.");
+    }
+    if (payload?.results?.length && appendResults(state, payload.results)) {
+      applySessionEvent({ type: "probe", authenticated: true });
+      state.emptyPages = 0;
+      return;
+    }
+  }
+  if (!isCurrent(state)) return;
+  if (!state.results.length) throw new Error("The Pinterest page did not return any Pins.");
+  // Lazy rendering and duplicate cards are normal when handing off from JSON.
+  // The page has no reliable end marker, so leave manual pagination available.
+  state.emptyPages++;
+}
+
+async function loadMore(state, force = false) {
+  if (!isCurrent(state) || state.loading || state.done || (state.failed && !force)) return;
+  const retrying = state.failed;
+  state.failed = false;
   state.loading = true;
-  state.started = true;
-  setStatus(state.bookmark ? "Loading more Pinterest results…" : "Searching Pinterest…");
-  if (currentResults.length) setFooter("Loading more…");
-  let page;
+  renderSearchStatus(state);
   try {
-    page = parseSearchApiResult(await pinterestView.executeJavaScript(getSearchApiScript(state.query, state.bookmark)));
+    if (!supportsWebview()) {
+      if (openPinterestButton) openPinterestButton.hidden = false;
+      throw new Error("Pinterest is unavailable in this Eagle version.");
+    }
+    if (state.mode === "dom") {
+      await loadPinterestPage(state, !retrying);
+    } else {
+      if (!isPinterestPage()) {
+        if (!guestNavigation) guestNavigation = withTimeout(pinterestView.loadURL(buildSearchUrl(state.query))).finally(() => { guestNavigation = null; });
+        await guestNavigation;
+      }
+      if (!isCurrent(state)) return;
+      if (!isPinterestPage()) throw new Error("Pinterest disconnected.");
+      const script = state.pin ? getSimilarApiScript(state.pin.pinId, state.bookmark) : getSearchApiScript(state.query, state.bookmark);
+      const page = parseSearchApiResult(await withTimeout(pinterestView.executeJavaScript(script)));
+      if (!isCurrent(state)) return;
+      if (page.status === 401 || (page.ok && !page.authenticated && (page.rawCount || page.signedOut)) ||
+        (state.pin && page.status === 403 && !page.authenticated)) {
+        applySessionEvent({ type: "probe", required: true });
+        throw new Error("Sign in to Pinterest to continue.");
+      }
+      if (!page.ok) {
+        if (state.pin || page.status === 429) throw new Error("Pinterest search is temporarily unavailable.");
+        state.mode = "dom";
+        await loadPinterestPage(state);
+      } else {
+        if (page.authenticated) applySessionEvent({ type: "probe", authenticated: true });
+        const added = appendResults(state, page.results);
+        state.done = page.done || state.seenBookmarks.has(page.bookmark);
+        state.bookmark = page.bookmark;
+        if (page.bookmark) state.seenBookmarks.add(page.bookmark);
+        state.emptyPages = added ? 0 : state.emptyPages + 1;
+      }
+    }
   } catch (_error) {
-    page = null;
+    state.failed = true;
   } finally {
     state.loading = false;
+    if (isCurrent(state)) renderSearchStatus(state);
   }
-  if (generation !== searchGeneration) return true;
-  if (!page || !page.ok) {
-    if (searchMode === "api" && currentResults.length) {
-      apiFailures++;
-      if (apiFailures === 1) {
-        // One quick retry, then continue through the real Pinterest page instead of stalling.
-        window.setTimeout(() => void loadApiPage(), 1200);
-        return true;
-      }
-      continueWithPinterestPage(state.query);
-      return true;
-    }
-    return false;
-  }
-  apiFailures = 0;
-  if (!page.results.length && page.rawCount && !page.authenticated) {
-    applySessionEvent({ type: "probe", authenticated: false, required: true });
-    resultsView?.setEmpty(true, "Sign in to Pinterest", "Pinterest only returns full results to signed-in accounts. Use Sign in above.");
-    state.done = true;
-    return true;
-  }
-  searchMode = "api";
-  stopResultPolling();
-  applySessionEvent({ type: "probe", authenticated: true, required: false });
-  const known = new Set(currentResults.map((pin) => pin.pinId));
-  currentResults = dedupePinterestResults([...currentResults, ...page.results], state.query);
-  const fresh = currentResults.filter((pin) => !known.has(pin.pinId));
-  resultsView?.append(fresh);
-  state.bookmark = page.bookmark;
-  state.done = page.done;
-  if (resultsSubtitle) resultsSubtitle.textContent = "Save any Pin directly into your current Eagle library.";
-  if (!currentResults.length) {
-    resultsView?.setEmpty(true, "No Pinterest results", "Try a different or broader keyword.");
-    setStatus("No results.");
-  } else setStatus(state.done ? "All Pinterest results loaded." : "Choose a Pin to save to Eagle.");
-  setFooter(state.done && currentResults.length ? "End of results" : "");
-  // Keep a buffer of results below the fold so scrolling never waits on the network.
-  if (!state.done && needsMoreResults()) window.setTimeout(() => void loadApiPage(), 0);
-  return true;
-}
-
-/** Keep the results already shown and let the real Pinterest page supply further Pins. */
-function continueWithPinterestPage(query) {
-  searchMode = "dom";
-  setStatus("Continuing with the Pinterest page…");
-  setFooter("Loading more…");
-  void pinterestView.loadURL(buildSearchUrl(query)).catch(() => setFooter("Couldn’t load more. Click to retry.", true));
-}
-
-resultsFooter?.addEventListener("click", () => {
-  if (resultsFooter.disabled || !apiSearch) return;
-  if (searchMode === "api") { apiFailures = 0; void loadApiPage(); }
-  else continueWithPinterestPage(apiSearch.query);
-});
-
-async function startDomFallback() {
-  searchMode = "dom";
-  await collectResults();
-  startResultPolling();
-}
-
-async function advancePinterestResults() {
-  if (
-    advanceInFlight ||
-    !pluginReady ||
-    !guestReady ||
-    !supportsWebview() ||
-    !isPinterestPage()
-  ) return;
-  const now = Date.now();
-  if (now - lastAdvanceAt < 800) return;
-  advanceInFlight = true;
-  lastAdvanceAt = now;
-  try {
-    setStatus("Loading more Pinterest results…");
-    await pinterestView.executeJavaScript(getAdvanceResultsScript());
-    await new Promise((resolve) => window.setTimeout(resolve, 700));
-    await collectResults();
-    setStatus("Choose a Pin to save to Eagle.");
-  } catch (_error) {
-    setStatus("Pinterest results are still loading…");
-  } finally {
-    advanceInFlight = false;
+  if (isCurrent(state) && state.mode === "api" && !state.failed && !state.done && state.emptyPages < 3 && needsMoreResults()) {
+    window.setTimeout(() => { if (isCurrent(state)) void loadMore(state); }, 0);
   }
 }
 
-resultsPanel?.addEventListener("scroll", async () => {
-  if (searchMode === "api") {
-    if (needsMoreResults()) await loadApiPage();
-    return;
+function startSearch(query, pin = null) {
+  if (!pluginReady || searchButton.disabled || !query || (signInPanel && !signInPanel.hidden)) return;
+  if (activeSearch === keywordSearch && keywordSearch && pin && resultsPanel) keywordSearch.scrollTop = resultsPanel.scrollTop;
+  const state = createSearch(query, pin);
+  activeSearch = state;
+  if (!pin) {
+    keywordSearch = state;
+    try { localStorage.setItem(SEARCH_KEY, query); } catch (_error) { /* session only */ }
   }
-  const panel = /** @type {HTMLElement} */ (resultsPanel);
-  const threshold = Math.max(panel.clientHeight, 480);
-  if (panel.scrollTop + panel.clientHeight < panel.scrollHeight - threshold) return;
-  await advancePinterestResults();
-});
-
-sessionAction?.addEventListener("click", () => {
-  if (signInPanel) signInPanel.hidden = false;
-  pinterestView?.classList?.add("visible");
-  pinterestView?.setAttribute("aria-hidden", "false");
-  void pinterestView.loadURL("https://www.pinterest.com/login/");
-});
-document.getElementById("closeSignInButton")?.addEventListener("click", () => {
-  if (signInPanel) signInPanel.hidden = true;
-  pinterestView?.classList?.remove("visible");
-  pinterestView?.setAttribute("aria-hidden", "true");
-  // Re-run the search so the (possibly new) session is used from the first page.
-  if (searchInput?.value.trim()) void navigate();
-});
-
-async function navigate() {
-  if (!pluginReady || !guestReady) return;
-  if (!supportsWebview()) return showFallback();
-  if (!searchInput?.value.trim()) {
-    setStatus("Enter a Pinterest search term.");
-    return;
-  }
-  setStatus("Loading Pinterest…");
-  searchGeneration++;
-  stopResultPolling();
-  apiFailures = 0;
-  if (searchMode === "dom") searchMode = "unknown";
-  setFooter("");
-  currentResults = [];
-  apiSearch = { query: searchInput.value.trim(), bookmark: null, done: false, loading: false, started: false };
-  resultsView?.clear();
-  resultsView?.setEmpty(true, "Loading Pinterest results", "Collecting Pins into an Eagle-native grid…");
-  if (resultsPanel) /** @type {HTMLElement} */ (resultsPanel).scrollTop = 0;
-  if (resultsTitle) resultsTitle.textContent = searchInput.value.trim();
-  if (resultsSubtitle) resultsSubtitle.textContent = "Searching Pinterest…";
-  // A Pinterest page is already loaded: query the JSON search directly, no page navigation.
-  if (searchMode !== "dom" && isPinterestPage()) {
-    if (await loadApiPage()) return;
-    searchMode = "dom";
-  }
-  try {
-    await pinterestView.loadURL(buildSearchUrl(searchInput.value));
-  } catch (_error) {
-    showFallback();
-  }
+  renderSearch(state);
+  return loadMore(state);
 }
 
 searchForm?.addEventListener("submit", (event) => {
   event.preventDefault();
-  return navigate();
+  const query = searchInput.value.trim();
+  if (query) return startSearch(query);
+  setStatus("Enter a Pinterest search term.");
+});
+refreshButton.addEventListener("click", () => {
+  if (activeSearch) startSearch(activeSearch.query, activeSearch.pin);
+});
+backButton?.addEventListener("click", () => {
+  if (!keywordSearch) return;
+  activeSearch = keywordSearch;
+  searchInput.value = keywordSearch.query;
+  renderSearch(keywordSearch);
+  if (!keywordSearch.results.length) void loadMore(keywordSearch);
+});
+resultsFooter?.addEventListener("click", () => {
+  if (activeSearch) void loadMore(activeSearch, true);
+});
+resultsPanel?.addEventListener("scroll", () => {
+  if (activeSearch && (activeSearch.mode === "api" || !activeSearch.emptyPages) && needsMoreResults()) return loadMore(activeSearch);
+}, { passive: true });
+
+sessionAction?.addEventListener("click", () => {
+  if (signInPanel) signInPanel.hidden = false;
+  pinterestView?.classList.add("visible");
+  pinterestView?.setAttribute("aria-hidden", "false");
+  void withTimeout(pinterestView.loadURL("https://www.pinterest.com/login/")).catch(() => {
+    setStatus("Couldn’t open Pinterest sign-in.");
+  });
+});
+document.getElementById("closeSignInButton")?.addEventListener("click", () => {
+  if (signInPanel) signInPanel.hidden = true;
+  pinterestView?.classList.remove("visible");
+  pinterestView?.setAttribute("aria-hidden", "true");
+  if (activeSearch) startSearch(activeSearch.query, activeSearch.pin);
 });
 
 openPinterestButton?.addEventListener("click", async () => {
@@ -481,37 +474,15 @@ openPinterestButton?.addEventListener("click", async () => {
 });
 
 pinterestView?.addEventListener("did-finish-load", async () => {
-  if (openPinterestButton) openPinterestButton.hidden = true;
-  if (!pluginReady || !guestReady || !supportsWebview() || !isPinterestPage())
-    return;
+  if (!pluginReady || !supportsWebview() || !isPinterestPage()) return;
   try {
-    const available = await pinterestView.executeJavaScript(getInjectedCardScript());
-    if (available !== true) return showFallback();
+    await withTimeout(pinterestView.executeJavaScript(getInjectedCardScript()));
     sendStatus({ history: importQueue.getUpdates() });
-    if (openPinterestButton) openPinterestButton.hidden = true;
-    if (signInPanel && !signInPanel.hidden) return;
-    if (searchMode !== "dom" && apiSearch && !apiSearch.started) {
-      if (await loadApiPage()) return;
-    }
-    if (searchMode === "api") return;
-    setStatus("Choose a Pin to save to Eagle.");
-    await startDomFallback();
-  } catch (_error) {
-    setStatus("Pinterest is still loading. Try searching again in a moment.");
-  }
-});
-
-pinterestView?.addEventListener("dom-ready", () => {
-  if (!pluginReady) return;
-  guestReady = true;
-  if (searchButton) searchButton.disabled = false;
-  if (!supportsWebview()) return showFallback();
-  setStatus("Enter a keyword to search Pinterest.");
-  applySessionEvent({ type: "probe", authenticated: true });
+  } catch (_error) { /* Native results work independently of the guest controls. */ }
 });
 
 pinterestView?.addEventListener("ipc-message", async (event) => {
-  if (!pluginReady || !guestReady || !isPinterestPage()) return;
+  if (!pluginReady || !isPinterestPage()) return;
   const ipc = /** @type {Event & {channel?: string, args?: unknown[]}} */ (
     event
   );
@@ -536,13 +507,6 @@ pinterestView?.addEventListener("ipc-message", async (event) => {
     : importQueue.enqueue(job));
 });
 
-pinterestView?.addEventListener("did-fail-load", (event) => {
-  const failure =
-    /** @type {Event & {errorCode?: number, isMainFrame?: boolean}} */ (event);
-  if (failure.isMainFrame === false || failure.errorCode === -3) return;
-  if (pluginReady) showFallback();
-});
-
 if (searchButton) searchButton.disabled = true;
 if (clearHistoryButton) clearHistoryButton.disabled = true;
 updateCounts();
@@ -559,13 +523,25 @@ if (typeof eagle !== "undefined") {
       "preload",
       pathToFileURL(path.join(plugin.path, "js", "webview-preload.js")).href,
     );
-    pinterestView?.setAttribute("src", "about:blank");
-    pinterestView.src = "about:blank";
     pluginReady = true;
     if (clearHistoryButton) clearHistoryButton.disabled = false;
-    if (!supportsWebview()) return showFallback();
-    setStatus("Initializing Pinterest…");
+    const enableSearch = () => {
+      if (searchButton) searchButton.disabled = false;
+      let query;
+      try { query = localStorage.getItem(SEARCH_KEY); } catch (_error) { /* session only */ }
+      if (query) {
+        searchInput.value = query;
+        void startSearch(query);
+      }
+    };
+    if (supportsWebview()) {
+      pinterestView.addEventListener("dom-ready", enableSearch, { once: true });
+      pinterestView.src = "about:blank";
+    } else {
+      setStatus("This Eagle version could not open the Pinterest session.");
+      if (openPinterestButton) openPinterestButton.hidden = false;
+    }
   });
 } else {
-  showFallback();
+  setStatus("Eagle is unavailable.");
 }

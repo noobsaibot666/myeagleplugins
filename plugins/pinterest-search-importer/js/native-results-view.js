@@ -32,6 +32,7 @@ function createResultsView({
   emptyTitle,
   emptyMessage,
   onSave,
+  onSimilar = null,
   minColumnWidth = 220,
   gap = 12,
   fallbackColumns = 4,
@@ -110,7 +111,6 @@ function createResultsView({
       entry.ratio = actual;
     }, { once: true });
     image.addEventListener("error", () => {
-      media.classList.add("failed");
       image.replaceWith(Object.assign(document.createElement("div"), { className: "result-card-image-error", textContent: "Image unavailable" }));
     }, { once: true });
     media.append(image);
@@ -122,6 +122,15 @@ function createResultsView({
     action.title = "Save to Eagle";
     action.addEventListener("click", () => onSave(pin, action));
     card.append(media, action);
+    if (onSimilar && !pin.isVideo) {
+      const similar = document.createElement("button");
+      similar.type = "button";
+      similar.className = "result-card-similar";
+      similar.textContent = "Similar";
+      similar.setAttribute("aria-label", "Find similar Pins");
+      similar.addEventListener("click", () => onSimilar(pin));
+      media.append(similar);
+    }
     if (pin.caption) {
       const caption = document.createElement("div");
       caption.className = "result-card-caption";

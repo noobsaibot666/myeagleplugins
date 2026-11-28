@@ -1,10 +1,6 @@
-# Pinterest Search Importer (v2.1.0)
+# Pinterest Search Importer
 
-Eagle Window plugin for Pinterest keyword searches and user-initiated image imports.
-This is a compatible v2 implementation: the original published Pinterest Visual
-Search plugin source is unavailable in this repository. It is not a patch of that
-plugin, and visual search is not implemented. Live Eagle/Pinterest UI validation
-is still required before publishing.
+Eagle Window plugin for Pinterest keyword and visual searches with user-initiated image imports.
 
 ## Install and use
 
@@ -16,10 +12,11 @@ is still required before publishing.
    release zip, extract it into its own folder first and select that folder.
    See the [Eagle Plugin API guide](https://developer.eagle.cool/plugin-api/get-started).
 3. Select the destination folder(s) in Eagle's sidebar before importing.
-4. In **Keyword search**, enter a phrase such as `mid century interior`, then
+4. Enter a phrase such as `mid century interior`, then
    press Enter or **Search**. Results render in an Eagle-native masonry grid.
    The Pinterest session stays hidden unless a sign-in action is required.
-5. Hover a result and click **Save to Eagle**. The control changes to **Saving…**,
+5. Click **Similar** on an image thumbnail to find visual matches in the same grid. Use **Back to search** to return to the keyword results.
+6. Hover a result and click **Save to Eagle**. The control changes to **Saving…**,
    then **Saved**, or **Retry** on failure. Video
    Pins are unsupported and report an error instead of importing a thumbnail.
 
@@ -76,23 +73,9 @@ durable queue/resume mechanism; let imports finish before closing the window.
 
 ## Search scope
 
-This release intentionally focuses on Pinterest keyword search and direct Eagle
-imports. Visual/image search is not exposed in the plugin UI.
+Keyword results use Pinterest’s web search resource in the embedded browser. The **Similar** button uses Pinterest’s full-image visual search for the selected Pin. Results keep Pinterest’s ranking, remove duplicates, and append as you scroll. Use **Load more** to fetch another page or **Retry** after a request fails.
 
-Results are loaded through Pinterest's own JSON search resource (the same
-request Pinterest's web client makes while you scroll), executed inside the
-signed-in embedded Pinterest page. Each page of Pins arrives with every image
-size and its exact dimensions, so the plugin shows 474px previews, imports the
-736px/original variants, reserves each card's height before the image loads,
-and places cards once into a stable masonry grid (new pages append; existing
-cards never move). The next page is prefetched when about 1.5 screens of
-results remain, and new searches don't reload the Pinterest page.
-
-Pinterest's ranking order is preserved and duplicates are removed. If a later
-JSON page fails, the plugin retries once and then continues by reading Pins
-from the real Pinterest search page (kept full-size behind the plugin window so
-it renders normally). Signed-out sessions are asked to sign in; the plugin does
-not try to bypass Pinterest's access limits.
+**Refresh** reruns the current keyword or visual search from the first page. Reopening the plugin reruns the last submitted keyword. If the keyword resource is unavailable, the plugin can continue from the matching Pinterest page. Visual search and imports use the embedded browser session.
 
 ## Pinterest login, security, and policy
 
@@ -148,7 +131,7 @@ python3 scripts/package-pinterest-search-importer.py
 ```
 
 Packaging requires Python 3.9+ and uses only its standard library. The default
-output is `dist/pinterest-search-importer-2.0.0.zip` (ignored by Git).
+output is `dist/pinterest-search-importer-<version>.zip` (ignored by Git).
 Use `--output <path>` to override it. Do not commit the generated archive.
 
 The packager uses an explicit runtime file allowlist, sorted entries, fixed ZIP
@@ -207,7 +190,6 @@ Eagle version/platform and outcomes before publishing:
   rejection, session counts, history clearing, and reopening the plugin.
 - Change every setting, restart to verify persistence, test available image sizes
   and opening the Eagle item, then reset defaults.
-- Preview Eagle-selected, clipboard, and dropped images; confirm the compatibility
-  limitation is visible and no visual search/upload is implied.
+- Click **Similar** on an image Pin, confirm the visual matches can be saved, and use **Back to search** to recover the keyword results.
 - Verify navigation/reload status restoration and the external-browser fallback
   when embedded messaging is unavailable.

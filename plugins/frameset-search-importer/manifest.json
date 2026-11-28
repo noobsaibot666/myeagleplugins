@@ -1,6 +1,6 @@
 {
   "id": "com.eagle.frameset-search-importer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Frame Set Search Importer",
   "logo": "plugin.png",
   "devTools": false,

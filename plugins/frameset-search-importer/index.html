@@ -13,7 +13,7 @@
         <form id="searchForm" class="search-form">
           <input id="searchInput" type="search" placeholder="Search Frame Set" aria-label="Search Frame Set" autocomplete="off" />
           <button id="searchButton" class="primary-button" type="submit">Search</button>
-        </form>
+        <button id="refreshSearchButton" class="toolbar-button" type="button" disabled>Refresh</button></form>
         <span id="targetLabel" class="target-label">Saving to: Library</span>
         <button id="settingsButton" class="toolbar-button" type="button" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="settingsPanel">Settings</button>
       </header>
@@ -29,6 +29,7 @@
           <div class="result-meta"><span id="sessionStatus" role="status" aria-live="polite">Ready</span><span id="resultCount">0 frames</span><span id="importCounts" role="status" aria-live="polite">Imported 0 · Queued 0 · Failed 0</span></div>
         </div>
         <div id="resultsGrid" class="results-grid" aria-live="polite"></div>
+        <button id="resultsFooter" class="results-footer" type="button" hidden></button>
         <div id="emptyState" class="empty-state"><div class="empty-icon">⌕</div><h2 id="emptyTitle">Search Frame Set from Eagle</h2><p id="emptyMessage">Your still-frame results will appear here in a wide Eagle-native grid.</p></div>
       </section>
     </main>

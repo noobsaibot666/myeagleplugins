@@ -1,27 +1,33 @@
-/* global URL */
+/* global URL, setTimeout, clearTimeout */
 "use strict";
 
 const API_URL = "https://frameset.app/api/search";
 const IMAGE_HOST = "https://d13mryl9xv19vu.cloudfront.net/";
 const DEFAULT_PAGE_SIZE = 50;
 
-function requestJson(url) {
+function requestJson(url, signal = undefined) {
   return new Promise((resolve, reject) => {
     const request = require("node:https").get(
       url,
-      { headers: { Accept: "application/json", "User-Agent": "Eagle Frame Set Search Importer/0.1" } },
+      { signal, headers: { Accept: "application/json", "User-Agent": "Eagle Frame Set Search Importer/0.1" } },
       (response) => {
         let body = "";
         response.setEncoding("utf8");
         response.on("data", (chunk) => { body += chunk; });
-        response.on("end", () => resolve({
-          ok: response.statusCode >= 200 && response.statusCode < 300,
-          status: response.statusCode || 0,
-          async json() { return JSON.parse(body); },
-        }));
+        response.once("error", fail);
+        response.on("end", () => {
+          clearTimeout(timer);
+          resolve({
+            ok: response.statusCode >= 200 && response.statusCode < 300,
+            status: response.statusCode || 0,
+            async json() { return JSON.parse(body); },
+          });
+        });
       },
     );
-    request.once("error", reject);
+    const timer = setTimeout(() => request.destroy(new Error("Frame Set did not respond in time.")), 12000);
+    function fail(error) { clearTimeout(timer); reject(error); }
+    request.once("error", fail);
   });
 }
 
@@ -74,15 +80,13 @@ function buildSearchUrl(query, page = 1, size = DEFAULT_PAGE_SIZE) {
   return url.href;
 }
 
-async function searchFrameSet(query, page = 1, size = DEFAULT_PAGE_SIZE, fetchImpl = requestJson) {
+async function searchFrameSet(query, page = 1, size = DEFAULT_PAGE_SIZE, fetchImpl = requestJson, signal = undefined) {
   if (!String(query || "").trim()) throw new Error("Enter a Frame Set search term.");
-  const response = await fetchImpl(buildSearchUrl(query, page, size));
+  const response = await fetchImpl(buildSearchUrl(query, page, size), signal);
   if (!response.ok) throw new Error(`Frame Set search returned HTTP ${response.status}`);
   const payload = await response.json();
-  if (payload?.success !== true || !payload?.data) throw new Error("Frame Set returned an invalid search response.");
-  const results = Array.isArray(payload.data.results)
-    ? payload.data.results.map(normalizeFrameSetResult).filter(Boolean)
-    : [];
+  if (payload?.success !== true || !Array.isArray(payload?.data?.results)) throw new Error("Frame Set returned an invalid search response.");
+  const results = payload.data.results.map(normalizeFrameSetResult).filter(Boolean);
   return {
     results,
     currentPage: Math.max(1, Math.floor(page)),

@@ -5,7 +5,7 @@ const { spawn } = require("child_process");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
-const crypto = require("crypto");
+const { URL } = require("node:url");
 
 const MAX_CONCURRENT = 3;
 const STAGING_ROOT = path.join(os.tmpdir(), "eagle-vimeo-downloader");
@@ -17,22 +17,22 @@ const EXPANDED_HEIGHT = 620;
 
 /**
  * @typedef {Object} DownloadItem
- * @property {string} id
  * @property {string} url
  * @property {string[]} tags
- * @property {string[]} folderIds
+ * @property {Promise<{id: string, name: string}[]>} folderSelection
+ * @property {typeof binPaths} tools
  * @property {"queued"|"resolving"|"downloading"|"importing"|"done"|"error"} status
  * @property {string} [title]
  * @property {string} [thumbnail]
  * @property {number} progress
  * @property {string} [error]
- * @property {string} [outputDir]
- * @property {string} [outputPath]
  */
 
 /** @type {DownloadItem[]} */
 const items = [];
 let activeCount = 0;
+let targetRefresh = 0;
+let detectionGeneration = 0;
 
 /** @type {{ytDlp: string, ffmpeg: string, cookieSource: string}} */
 let binPaths = { ytDlp: "", ffmpeg: "", cookieSource: "chrome" };
@@ -98,24 +98,29 @@ const el = {
 
 function loadBinSettings() {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (raw)
-      return { ytDlp: "", ffmpeg: "", cookieSource: "", ...JSON.parse(raw) };
-  } catch (_) {
-    /* ignore corrupt settings */
+    const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    return {
+      ytDlp: typeof stored?.ytDlp === "string" ? stored.ytDlp : "",
+      ffmpeg: typeof stored?.ffmpeg === "string" ? stored.ffmpeg : "",
+      cookieSource: typeof stored?.cookieSource === "string" ? stored.cookieSource : "",
+    };
+  } catch (_error) {
+    return { ytDlp: "", ffmpeg: "", cookieSource: "" };
   }
-  return { ytDlp: "", ffmpeg: "", cookieSource: "" };
 }
 
 function saveBinSettings() {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(binPaths));
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(binPaths)); } catch (_error) { /* session only */ }
 }
 
 /** Resolves a binary's absolute path using the user's real login-shell PATH. */
 function which(bin) {
   return new Promise((resolve) => {
     const shell = process.env.SHELL || "/bin/zsh";
-    const child = spawn(shell, ["-lc", `which ${bin}`], { env: process.env });
+    const options = { env: process.env, timeout: 5000, windowsHide: true };
+    const child = process.platform === "win32"
+      ? spawn("where.exe", [bin], options)
+      : spawn(shell, ["-lc", `which ${bin}`], options);
     let out = "";
     child.stdout.on("data", (d) => (out += d.toString()));
     child.on("close", (code) => {
@@ -135,36 +140,32 @@ function which(bin) {
 function verifyBinary(binPath, versionFlag = "--version") {
   return new Promise((resolve) => {
     if (!binPath) return resolve(false);
-    const child = spawn(binPath, [versionFlag]);
+    const child = spawn(binPath, [versionFlag], { timeout: 5000, windowsHide: true });
     child.on("close", (code) => resolve(code === 0));
     child.on("error", () => resolve(false));
   });
 }
 
 async function detectBinaries({ force = false } = {}) {
-  const stored = loadBinSettings();
-  binPaths.ytDlp = stored.ytDlp || binPaths.ytDlp;
-  binPaths.ffmpeg = stored.ffmpeg || binPaths.ffmpeg;
-  binPaths.cookieSource = stored.cookieSource ?? binPaths.cookieSource;
-  el.cookieSourceSelect.value = binPaths.cookieSource;
-
-  if (force || !(await verifyBinary(binPaths.ytDlp, "--version"))) {
-    binPaths.ytDlp = (await which("yt-dlp")) || binPaths.ytDlp;
-  }
-  if (force || !(await verifyBinary(binPaths.ffmpeg, "-version"))) {
-    binPaths.ffmpeg = (await which("ffmpeg")) || binPaths.ffmpeg;
-  }
-
+  const generation = ++detectionGeneration;
+  el.downloadBtn.disabled = true;
+  const find = async (name, configured, versionFlag) => {
+    if (!force && await verifyBinary(configured, versionFlag)) return { path: configured, ok: true };
+    const discovered = await which(name);
+    const candidate = discovered || configured;
+    return { path: candidate, ok: await verifyBinary(candidate, versionFlag) };
+  };
+  const [ytDlp, ffmpeg] = await Promise.all([
+    find("yt-dlp", binPaths.ytDlp, "--version"),
+    find("ffmpeg", binPaths.ffmpeg, "-version"),
+  ]);
+  if (generation !== detectionGeneration) return;
+  binPaths.ytDlp = ytDlp.path;
+  binPaths.ffmpeg = ffmpeg.path;
   el.ytdlpPathInput.value = binPaths.ytDlp;
   el.ffmpegPathInput.value = binPaths.ffmpeg;
   saveBinSettings();
-
-  const [ytOk, ffOk] = await Promise.all([
-    verifyBinary(binPaths.ytDlp, "--version"),
-    verifyBinary(binPaths.ffmpeg, "-version"),
-  ]);
-  updateToolsStatus(ytOk, ffOk);
-  return ytOk && ffOk;
+  updateToolsStatus(ytDlp.ok, ffmpeg.ok);
 }
 
 function updateToolsStatus(ytOk, ffOk) {
@@ -201,7 +202,9 @@ async function getTargetFolders() {
 
 async function refreshTargetLabel() {
   if (!pluginReady) return;
+  const generation = ++targetRefresh;
   const folders = await getTargetFolders();
+  if (generation !== targetRefresh) return;
   el.targetLabel.textContent = folders.length
     ? `Saving to: ${folders.map((f) => f.name).join(", ")}`
     : "Saving to: library (no folder selected)";
@@ -239,10 +242,18 @@ function parseTags(raw) {
 }
 
 function isLikelyVimeoUrl(raw) {
-  return /vimeo\.com\//i.test(raw.trim());
+  try {
+    const url = new URL(raw.trim());
+    return (url.protocol === "https:" || url.protocol === "http:") &&
+      /(^|\.)vimeo\.com$/i.test(url.hostname) && !url.username && !url.password && !url.port &&
+      url.pathname !== "/";
+  } catch (_error) {
+    return false;
+  }
 }
 
-async function enqueueDownload() {
+function enqueueDownload() {
+  if (!pluginReady || el.downloadBtn.disabled) return;
   const url = el.urlInput.value.trim();
   if (!url) return;
   if (!isLikelyVimeoUrl(url)) {
@@ -253,13 +264,12 @@ async function enqueueDownload() {
     return;
   }
 
-  const folders = await getTargetFolders();
   /** @type {DownloadItem} */
   const item = {
-    id: crypto.randomUUID(),
     url,
     tags: parseTags(el.tagsInput.value),
-    folderIds: folders.map((f) => f.id),
+    folderSelection: getTargetFolders(),
+    tools: { ...binPaths },
     status: "queued",
     progress: 0,
     title: url,
@@ -274,7 +284,8 @@ async function enqueueDownload() {
 
 function pump() {
   if (activeCount >= MAX_CONCURRENT) return;
-  const next = items.find((i) => i.status === "queued");
+  // The UI displays newest first; start the oldest waiting job first.
+  const next = items.reduce((job, item) => item.status === "queued" ? item : job, null);
   if (!next) return;
   activeCount++;
   runDownload(next)
@@ -292,56 +303,58 @@ function pump() {
 /**
  * Spawns yt-dlp, resolving with { code, stdout, stderr }.
  * @param {string[]} args
- * @param {{ onLine?: (line: string, isErr?: boolean) => void }} [options]
+ * @param {{ onLine?: (line: string, isErr?: boolean) => void, binary?: string, timeout?: number }} [options]
  */
-function execYtDlp(args, { onLine } = {}) {
+function execYtDlp(args, { onLine, binary = binPaths.ytDlp, timeout } = {}) {
   return new Promise((resolve, reject) => {
-    let child;
-    try {
-      child = spawn(binPaths.ytDlp, args);
-    } catch (err) {
-      reject(err);
-      return;
-    }
+    const child = spawn(binary, args, { timeout, windowsHide: true });
     let stdout = "";
     let stderr = "";
-    let buf = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-      buf += chunk.toString();
-      const lines = buf.split(/\r|\n/);
-      buf = lines.pop() || "";
-      for (const line of lines) if (onLine) onLine(line, false);
+
+    function readStream(stream, isErr) {
+      let pending = "";
+      stream.setEncoding("utf8");
+      stream.on("data", (chunk) => {
+        if (isErr) stderr = (stderr + chunk).slice(-16000);
+        else if (!onLine) stdout += chunk;
+        if (!onLine) return;
+        const lines = (pending + chunk).split(/[\r\n]+/);
+        pending = lines.pop() || "";
+        for (const line of lines) if (line) onLine(line, isErr);
+      });
+      return () => { if (onLine && pending) onLine(pending, isErr); };
+    }
+
+    const flushOut = readStream(child.stdout, false);
+    const flushError = readStream(child.stderr, true);
+    child.once("error", reject);
+    child.once("close", (code) => {
+      flushOut();
+      flushError();
+      resolve({ code, stdout, stderr });
     });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-      const lines = chunk.toString().split(/\r|\n/).filter(Boolean);
-      for (const line of lines) if (onLine) onLine(line, true);
-    });
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
 }
 
 /** Vimeo currently requires an authenticated session for most videos (see
  * https://github.com/yt-dlp/yt-dlp/issues/17271 — the anonymous OAuth
  * fallback is broken upstream), so reuse a real browser's login when set. */
-function cookieArgs() {
-  return binPaths.cookieSource
-    ? ["--cookies-from-browser", binPaths.cookieSource]
+function cookieArgs(tools) {
+  return tools.cookieSource
+    ? ["--cookies-from-browser", tools.cookieSource]
     : [];
 }
 
-async function fetchMetadata(url) {
+async function fetchMetadata(url, tools) {
   const { code, stdout } = await execYtDlp([
     "-J",
     "--no-playlist",
     "--no-warnings",
     "--socket-timeout",
     "20",
-    ...cookieArgs(),
-    url,
-  ]);
+    ...cookieArgs(tools),
+    "--", url,
+  ], { binary: tools.ytDlp, timeout: 45000 });
   if (code !== 0) throw new Error("Could not read video info");
   const jsonLine = stdout
     .trim()
@@ -361,14 +374,17 @@ async function downloadWithFallback(item, outTemplate) {
     "mp4",
     "--no-playlist",
     "--newline",
+    "--progress",
+    "--socket-timeout",
+    "20",
     "--no-warnings",
     "--ffmpeg-location",
-    binPaths.ffmpeg,
+    item.tools.ffmpeg,
     "--print",
     "after_move:filepath",
     "-o",
     outTemplate,
-    ...cookieArgs(),
+    ...cookieArgs(item.tools),
   ];
 
   // Vimeo sometimes locks embedded players to a referring domain. Retrying
@@ -385,15 +401,16 @@ async function downloadWithFallback(item, outTemplate) {
   for (const extra of attempts) {
     let finalPath = "";
     let passwordPromptSeen = false;
-    const args = [...baseArgs, ...extra, item.url];
+    const args = [...baseArgs, ...extra, "--", item.url];
     const { code, stderr } = await execYtDlp(args, {
-      onLine: (line) => {
-        const m = line.match(/(\d{1,3}(?:\.\d)?)%/);
+      binary: item.tools.ytDlp,
+      onLine: (line, isErr) => {
+        const m = line.match(/^\[download\]\s+(\d{1,3}(?:\.\d+)?)%/);
         if (m) {
           item.status = "downloading";
           item.progress = Math.min(99, parseFloat(m[1]));
           render();
-        } else if (line.startsWith("/") || /^[A-Za-z]:\\/.test(line)) {
+        } else if (!isErr && path.isAbsolute(line)) {
           finalPath = line.trim();
         }
         if (/password protected/i.test(line)) passwordPromptSeen = true;
@@ -415,7 +432,7 @@ async function runDownload(item) {
   render();
 
   try {
-    const meta = await fetchMetadata(item.url);
+    const meta = await fetchMetadata(item.url, item.tools);
     item.title = meta.title;
     item.thumbnail = meta.thumbnail;
   } catch (_) {
@@ -423,35 +440,36 @@ async function runDownload(item) {
   }
   render();
 
-  const dlDir = path.join(STAGING_ROOT, item.id);
-  fs.mkdirSync(dlDir, { recursive: true });
-  item.outputDir = dlDir;
-  const outTemplate = path.join(dlDir, "%(title).200B [%(id)s].%(ext)s");
+  const dlDir = await fs.promises.mkdtemp(path.join(STAGING_ROOT, "job-"));
+  try {
+    const outTemplate = path.join(dlDir, "%(title).200B [%(id)s].%(ext)s");
+    item.status = "downloading";
+    render();
 
-  item.status = "downloading";
-  render();
+    const finalPath = await downloadWithFallback(item, outTemplate);
+    const [realFile, realDirectory] = await Promise.all([
+      fs.promises.realpath(finalPath), fs.promises.realpath(dlDir),
+    ]);
+    if (path.dirname(realFile) !== realDirectory || !(await fs.promises.stat(realFile)).isFile()) {
+      throw new Error("yt-dlp did not return a file in the download folder.");
+    }
 
-  const finalPath = await downloadWithFallback(item, outTemplate);
-  item.outputPath = finalPath;
+    item.status = "importing";
+    item.progress = 100;
+    render();
 
-  item.status = "importing";
-  item.progress = 100;
-  render();
-
-  await eagle.item.addFromPath(finalPath, {
-    name: item.title,
-    tags: item.tags,
-    folders: item.folderIds,
-    website: item.url,
-  });
-
-  cleanupDir(dlDir);
-  item.status = "done";
-  render();
-}
-
-function cleanupDir(dir) {
-  fs.rm(dir, { recursive: true, force: true }, () => {});
+    await eagle.item.addFromPath(realFile, {
+      name: item.title,
+      tags: item.tags,
+      folders: (await item.folderSelection).map(({ id }) => id),
+      website: item.url,
+    });
+    item.status = "done";
+  } finally {
+    await fs.promises.rm(dlDir, { recursive: true, force: true }).catch((error) => {
+      console.warn("Could not clean up the Vimeo download folder.", error.message);
+    });
+  }
 }
 
 // ----------------------------------------------------------------------------
@@ -625,6 +643,9 @@ el.redetectBtn.addEventListener("click", () => detectBinaries({ force: true }));
 eagle.onPluginCreate(async (plugin) => {
   pluginReady = true;
   eagle.log.info(`[${plugin.manifest.name}] created`);
+  const stored = loadBinSettings();
+  binPaths = { ...binPaths, ...stored };
+  el.cookieSourceSelect.value = binPaths.cookieSource;
   fs.mkdirSync(STAGING_ROOT, { recursive: true });
   applyTheme();
   await detectBinaries();

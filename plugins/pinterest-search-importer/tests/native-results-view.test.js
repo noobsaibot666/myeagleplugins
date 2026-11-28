@@ -43,7 +43,7 @@ function element(tagName) {
   return node;
 }
 
-function setup(width = 940) {
+function setup(width = 940, onSimilar = null) {
   const previousDocument = global.document;
   global.document = { createElement: element };
   const grid = element("div");
@@ -55,6 +55,7 @@ function setup(width = 940) {
     emptyTitle: { textContent: "" },
     emptyMessage: { textContent: "" },
     onSave() {},
+    onSimilar,
   });
   return { grid, view, restore: () => { global.document = previousDocument; } };
 }
@@ -131,6 +132,24 @@ test("clearing session history resets a saved card to an importable state", () =
     view.updateStatus({ key: "1", state: "idle" });
     assert.equal(action.disabled, false);
     assert.equal(action.textContent, "↓");
+  } finally {
+    restore();
+  }
+});
+
+test("Similar is a thumbnail action that passes the selected image Pin", () => {
+  const clicked = [];
+  const { grid, view, restore } = setup(940, (result) => clicked.push(result));
+  try {
+    const image = pin(1);
+    view.append([image, { ...pin(2), isVideo: true }]);
+    const imageMedia = grid.children[0].children[0].children[0];
+    const similar = imageMedia.children[1];
+    assert.equal(similar.attributes["aria-label"], "Find similar Pins");
+    similar.listeners.click();
+    assert.deepEqual(clicked, [image]);
+    const videoMedia = grid.children[1].children[0].children[0];
+    assert.equal(videoMedia.children.length, 1);
   } finally {
     restore();
   }

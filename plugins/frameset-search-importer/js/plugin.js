@@ -1,3 +1,4 @@
+/* global AbortController */
 "use strict";
 
 const { URL, fileURLToPath } = require("node:url");
@@ -20,6 +21,9 @@ const addSearchTag = /** @type {HTMLInputElement} */ (document.getElementById("a
 const resetSettingsButton = document.getElementById("resetSettingsButton");
 const clearHistoryButton = /** @type {HTMLButtonElement} */ (document.getElementById("clearHistoryButton"));
 const resultsPanel = document.getElementById("resultsPanel");
+const resultsFooter = /** @type {HTMLButtonElement} */ (document.getElementById("resultsFooter"));
+const refreshButton = /** @type {HTMLButtonElement} */ (document.getElementById("refreshSearchButton"));
+const SEARCH_KEY = "frameset-search-importer:last-query";
 const sessionStatus = document.getElementById("sessionStatus");
 const importCounts = document.getElementById("importCounts");
 const resultsGrid = document.getElementById("resultsGrid");
@@ -35,6 +39,9 @@ let currentResults = [];
 let currentPage = 0;
 let hasMore = false;
 let loadingPage = false;
+let failed = false;
+let emptyPages = 0;
+let controller;
 let searchTerm = "";
 let settings = { ...DEFAULT_SETTINGS };
 try { settings = loadSettings(localStorage); } catch (_error) { /* session defaults */ }
@@ -60,50 +67,88 @@ function persistSettings() {
 
 function saveFrame(frame, action) {
   if (!pluginReady) return;
+  const retry = action.classList.contains("retry");
   action.disabled = true;
   action.className = "result-card-action saving";
   action.textContent = "…";
   action.setAttribute("aria-label", "Saving to Eagle");
-  return importQueue.enqueue({
+  const job = {
     ...frame,
     targetFolderIds: getCurrentTargetFolderIds(eagle),
     settings: { ...settings },
     searchTerm,
-  });
+  };
+  return retry ? importQueue.retry(job) : importQueue.enqueue(job);
 }
 
-async function performSearch(page = 1) {
-  if (!pluginReady || loadingPage) return;
-  if (page === 1) searchTerm = searchInput.value.trim();
-  if (!searchTerm) { setStatus("Enter a Frame Set search term.", true); return; }
+function setFooter(message, clickable = false) {
+  resultsFooter.textContent = message;
+  resultsFooter.hidden = !message;
+  resultsFooter.disabled = !clickable;
+}
+
+function nearEnd() {
+  return resultsPanel.scrollTop + resultsPanel.clientHeight >= resultsPanel.scrollHeight - 600;
+}
+
+function startSearch(query) {
+  if (!pluginReady) return;
+  if (!query) { setStatus("Enter a Frame Set search term.", true); return; }
+  controller?.abort();
+  controller = new AbortController();
+  searchTerm = query;
+  currentResults = [];
+  currentPage = 0;
+  hasMore = true;
+  loadingPage = false;
+  failed = false;
+  emptyPages = 0;
+  refreshButton.disabled = false;
+  try { localStorage.setItem(SEARCH_KEY, query); } catch (_error) { /* session only */ }
+  resultsView.clear();
+  resultsPanel.scrollTop = 0;
+  resultsTitle.textContent = query;
+  resultsSubtitle.textContent = "Searching Frame Set stills…";
+  void loadMore();
+}
+
+async function loadMore(force = false) {
+  if (!hasMore || loadingPage || (failed && !force)) return;
+  const request = controller;
   loadingPage = true;
-  searchButton.disabled = true;
-  let nextPage = null;
-  if (page === 1) {
-    currentResults = [];
-    currentPage = 0;
-    resultsTitle.textContent = searchTerm;
-    resultsSubtitle.textContent = "Searching Frame Set stills…";
-    resultsView.setEmpty(true, "Loading Frame Set results", "Collecting still frames into an Eagle-native 16:9 grid…");
-  }
-  setStatus(page === 1 ? "Searching Frame Set…" : "Loading more frames…");
+  failed = false;
+  if (!currentResults.length) resultsView.setEmpty(true, "Searching Frame Set…", "Waiting for still frames.");
+  setStatus(currentPage ? "Loading more frames…" : "Searching Frame Set…");
+  setFooter(currentPage ? "Loading more…" : "");
   try {
-    const payload = await searchFrameSet(searchTerm, page);
+    const payload = await searchFrameSet(searchTerm, currentPage + 1, undefined, undefined, request.signal);
+    if (request !== controller) return;
+    const previousCount = currentResults.length;
     currentResults = dedupeFrameSetResults([...currentResults, ...payload.results]);
+    const fresh = currentResults.slice(previousCount);
+    emptyPages = fresh.length ? 0 : emptyPages + 1;
     currentPage = payload.currentPage;
     hasMore = payload.hasMore;
-    resultsView.render(currentResults);
+    resultsView.append(fresh);
+    for (const status of importQueue.getUpdates()) resultsView.updateStatus(status);
+    if (!currentResults.length) {
+      resultsView.setEmpty(true, hasMore ? "No matching frames on this page" : "No Frame Set results",
+        hasMore ? "More pages are available." : "Try a different or broader keyword.");
+    }
     resultsSubtitle.textContent = "Save still frames directly into your current Eagle library.";
     setStatus(hasMore ? "Scroll for more frames." : "All available still frames loaded.");
-    if (hasMore && resultsPanel.scrollHeight <= resultsPanel.clientHeight + 600) nextPage = currentPage + 1;
+    setFooter(hasMore ? "Load more" : currentResults.length ? "End of results" : "", hasMore);
   } catch (error) {
-    resultsView.setEmpty(true, "Frame Set search failed", error instanceof Error ? error.message : String(error));
-    setStatus("Frame Set search failed.", true);
+    if (request !== controller) return;
+    failed = true;
+    const message = error instanceof Error ? error.message : String(error);
+    if (!currentResults.length) resultsView.setEmpty(true, "Frame Set search failed", message);
+    setStatus(message, true);
+    setFooter("Retry", true);
   } finally {
-    loadingPage = false;
-    searchButton.disabled = false;
-    if (nextPage) void performSearch(nextPage);
+    if (request === controller) loadingPage = false;
   }
+  if (request === controller && hasMore && !failed && emptyPages < 3 && nearEnd()) void loadMore();
 }
 
 const resultsView = createResultsView({
@@ -140,10 +185,10 @@ settingsButton.addEventListener("click", () => {
 });
 resetSettingsButton.addEventListener("click", () => { settings = { ...DEFAULT_SETTINGS }; renderSettings(); persistSettings(); });
 clearHistoryButton.addEventListener("click", () => { importQueue.clearHistory(); updateCounts(); setStatus("Session history cleared."); });
-searchForm.addEventListener("submit", (event) => { event.preventDefault(); void performSearch(1); });
-resultsPanel.addEventListener("scroll", () => {
-  if (hasMore && !loadingPage && resultsPanel.scrollTop + resultsPanel.clientHeight >= resultsPanel.scrollHeight - 600) void performSearch(currentPage + 1);
-});
+searchForm.addEventListener("submit", (event) => { event.preventDefault(); startSearch(searchInput.value.trim()); });
+refreshButton.addEventListener("click", () => startSearch(searchTerm));
+resultsFooter.addEventListener("click", () => void loadMore(true));
+resultsPanel.addEventListener("scroll", () => { if (nearEnd()) void loadMore(); }, { passive: true });
 
 window.addEventListener("error", (event) => setStatus(`Plugin error: ${event.error?.message || event.message}`, true));
 window.addEventListener("unhandledrejection", (event) => setStatus(`Plugin error: ${event.reason?.message || event.reason}`, true));
@@ -158,6 +203,8 @@ if (typeof eagle !== "undefined") {
     searchButton.disabled = false;
     clearHistoryButton.disabled = false;
     setStatus("Ready");
+    try { searchInput.value = localStorage.getItem(SEARCH_KEY) || ""; } catch (_error) { /* session only */ }
+    if (searchInput.value) startSearch(searchInput.value);
   });
 } else {
   setStatus("Eagle is unavailable.", true);

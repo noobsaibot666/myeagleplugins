@@ -1,3 +1,4 @@
+/* global AbortController */
 "use strict";
 
 const { URL, fileURLToPath } = require("node:url");
@@ -39,7 +40,9 @@ const resultsTitle = $("resultsTitle");
 const resultsSubtitle = $("resultsSubtitle");
 const channelBar = $("channelBar");
 const searchNotice = $("searchNotice");
-const resultsFooter = $("resultsFooter");
+const resultsFooter = /** @type {HTMLButtonElement} */ ($("resultsFooter"));
+const refreshButton = /** @type {HTMLButtonElement} */ ($("refreshSearchButton"));
+const SEARCH_KEY = "arena-search-importer:last-query";
 
 let pluginReady = false;
 let searchTerm = "";
@@ -49,6 +52,9 @@ let activeChannel = null;
 let session = null;
 let generation = 0;
 let loading = false;
+let failed = false;
+let emptyBatches = 0;
+let controller;
 let settings = { ...DEFAULT_SETTINGS };
 try { settings = loadSettings(localStorage); } catch (_error) { /* session defaults */ }
 
@@ -66,9 +72,10 @@ function setStatus(message) {
   if (sessionStatus) sessionStatus.textContent = message;
 }
 
-function setFooter(message) {
+function setFooter(message, clickable = false) {
   if (!resultsFooter) return;
   resultsFooter.hidden = !message;
+  resultsFooter.disabled = !clickable;
   resultsFooter.textContent = message || "";
 }
 
@@ -88,16 +95,18 @@ function updateCounts() {
 
 function saveBlock(block, action) {
   if (!pluginReady) return;
+  const retry = action.classList.contains("retry");
   action.disabled = true;
   action.className = "result-card-action saving";
   action.textContent = "…";
   action.setAttribute("aria-label", "Saving to Eagle");
-  return importQueue.enqueue({
+  const job = {
     ...block,
     targetFolderIds: getCurrentTargetFolderIds(eagle),
     settings: { ...settings },
     searchTerm,
-  });
+  };
+  return retry ? importQueue.retry(job) : importQueue.enqueue(job);
 }
 
 function renderChannels(channels) {
@@ -137,8 +146,13 @@ function needsMore() {
   return resultsPanel.scrollTop + resultsPanel.clientHeight >= resultsPanel.scrollHeight - Math.max(resultsPanel.clientHeight * 1.5, 900);
 }
 
-async function loadMore() {
-  if (!session || loading || !session.hasMore()) return;
+async function loadMore(force = false) {
+  if (!session || loading || (failed && !force)) return;
+  if (!session.hasMore()) {
+    if (force && failed) await startSearch();
+    return;
+  }
+  failed = false;
   const current = generation;
   loading = true;
   setFooter("Loading more…");
@@ -146,6 +160,9 @@ async function loadMore() {
     const batch = await session.next();
     if (current !== generation) return;
     resultsView.append(batch.results);
+    if (!resultsView.size() && batch.hasMore) resultsView.setEmpty(true, "No matching images on this page", "More pages are available.");
+    for (const status of importQueue.getUpdates()) resultsView.updateStatus(status);
+    emptyBatches = batch.results.length ? 0 : emptyBatches + 1;
     if (batch.notice && searchNotice) { searchNotice.hidden = false; searchNotice.textContent = batch.notice; }
     renderChannels(batch.channels);
     if (!resultsView.size() && !batch.hasMore) {
@@ -153,28 +170,36 @@ async function loadMore() {
     }
     resultsSubtitle.textContent = activeChannel ? `Images from the Are.na channel “${activeChannel.title}”.` : "Image blocks and curated channels matching your search.";
     setStatus(batch.hasMore ? "Scroll for more." : "All available images loaded.");
-    setFooter(batch.hasMore ? "" : resultsView.size() ? "End of results" : "");
+    setFooter(batch.hasMore ? "Load more" : resultsView.size() ? "End of results" : "", batch.hasMore);
   } catch (error) {
     if (current !== generation) return;
     const message = error instanceof Error ? error.message : String(error);
-    if (resultsView.size()) { setStatus(message); setFooter("Couldn’t load more. Scroll to retry."); }
-    else { resultsView.setEmpty(true, "Are.na search failed", message); setStatus("Are.na search failed."); setFooter(""); }
+    failed = true;
+    setStatus(message);
+    if (!resultsView.size()) resultsView.setEmpty(true, "Are.na search failed", message);
+    setFooter("Retry", true);
     return;
   } finally {
     if (current === generation) loading = false;
   }
   // Keep a buffer below the fold (or keep going while a batch came back empty)
   // so scrolling never waits on the network.
-  if (current === generation && session.hasMore() && (needsMore() || !resultsView.size())) void loadMore();
+  if (current === generation && session.hasMore() && emptyBatches < 3 && needsMore()) void loadMore();
 }
 
-async function startSearch() {
+async function startSearch(query = searchTerm) {
   if (!pluginReady) return;
-  searchTerm = searchInput.value.trim();
-  if (!searchTerm) { setStatus("Enter an Are.na search term."); return; }
+  if (!query) { setStatus("Enter an Are.na search term."); return; }
+  searchTerm = query;
+  refreshButton.disabled = false;
+  try { localStorage.setItem(SEARCH_KEY, searchTerm); } catch (_error) { /* session only */ }
+  controller?.abort();
+  controller = new AbortController();
   generation++;
   loading = false;
-  session = createArenaSearch(searchTerm, { includePreviews: settings.includePreviews, channel: activeChannel });
+  failed = false;
+  emptyBatches = 0;
+  session = createArenaSearch(searchTerm, { includePreviews: settings.includePreviews, channel: activeChannel, signal: controller.signal });
   resultsView.clear();
   resultsPanel.scrollTop = 0;
   if (searchNotice) searchNotice.hidden = true;
@@ -197,10 +222,22 @@ settingsButton.addEventListener("click", () => {
   settingsPanel.hidden = !settingsPanel.hidden;
   settingsButton.setAttribute("aria-expanded", String(!settingsPanel.hidden));
 });
-resetSettingsButton.addEventListener("click", () => { settings = { ...DEFAULT_SETTINGS }; renderSettings(); persistSettings(); });
+resetSettingsButton.addEventListener("click", () => {
+  const previews = settings.includePreviews;
+  settings = { ...DEFAULT_SETTINGS };
+  renderSettings();
+  persistSettings();
+  if (previews !== settings.includePreviews && searchTerm) void startSearch();
+});
 clearHistoryButton.addEventListener("click", () => { importQueue.clearHistory(); updateCounts(); setStatus("Session history cleared."); });
-searchForm.addEventListener("submit", (event) => { event.preventDefault(); activeChannel = null; void startSearch(); });
-searchButton.addEventListener("click", () => { activeChannel = null; void startSearch(); });
+searchForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const query = searchInput.value.trim();
+  if (query) activeChannel = null;
+  void startSearch(query);
+});
+refreshButton.addEventListener("click", () => void startSearch());
+resultsFooter.addEventListener("click", () => void loadMore(true));
 resultsPanel.addEventListener("scroll", () => { if (needsMore()) void loadMore(); }, { passive: true });
 
 const importQueue = createImportQueue({
@@ -229,6 +266,8 @@ if (typeof eagle !== "undefined") {
     searchButton.disabled = false;
     clearHistoryButton.disabled = false;
     setStatus("Enter a keyword to search Are.na.");
+    try { searchInput.value = localStorage.getItem(SEARCH_KEY) || ""; } catch (_error) { /* session only */ }
+    if (searchInput.value) void startSearch(searchInput.value);
   });
 } else {
   setStatus("Eagle is unavailable.");

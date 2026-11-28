@@ -244,6 +244,7 @@ function runPlugin({
   eagleApi = {},
   storedSettings = null,
   apiPages = [],
+  domPages = [],
 } = {}) {
   const elements = {};
   const loaded = [];
@@ -254,6 +255,8 @@ function runPlugin({
     "searchForm",
     "searchInput",
     "searchButton",
+    "refreshSearchButton",
+    "resultsFooter",
     "importStatus",
     "importCounts",
     "clearHistoryButton",
@@ -288,6 +291,7 @@ function runPlugin({
       },
     };
   }
+  Object.assign(elements.resultsPanel, { clientHeight: 500, scrollHeight: 4000, scrollTop: 0 });
   const view = elements.pinterestView;
   const executed = [];
   view.src = "";
@@ -300,10 +304,10 @@ function runPlugin({
       executed.push(script);
       if (script === getAdvanceResultsScript()) return true;
       if (script.includes("BaseSearchResource")) {
-        return apiPages.length ? apiPages.shift() : { ok: false, status: 404 };
+        return apiPages.length ? apiPages.shift() : { ok: true, status: 200, pins: [] };
       }
       if (script === getCollectResultsScript()) {
-        return { results: [], authenticated: true, required: false };
+        return { results: domPages.shift() || [], authenticated: true, required: false };
       }
       assert.equal(script, getInjectedCardScript());
       return true;
@@ -311,7 +315,7 @@ function runPlugin({
     view.send = (...args) => sent.push(args);
   }
   let create;
-  const page = {};
+  const page = { setTimeout: require("node:timers").setTimeout, clearTimeout: require("node:timers").clearTimeout };
   const writes = [];
   const pluginSource = fs.readFileSync(
     path.join(__dirname, "../js/plugin.js"),
@@ -328,7 +332,7 @@ function runPlugin({
     },
     window: page,
     localStorage: {
-      getItem: () => storedSettings,
+      getItem: (key) => key.endsWith(":settings") ? storedSettings : null,
       setItem: (key, value) => writes.push({ key, value }),
     },
     eagle: {
@@ -379,19 +383,21 @@ test("host waits for Eagle readiness, resolves an absolute preload, and navigate
 });
 
 test("native results-panel scrolling advances Pinterest only near the bottom", async () => {
-  const host = runPlugin();
+  const host = runPlugin({ apiPages: [{ ok: false, status: 404 }], domPages: [[pin], [
+    { ...pin, pinUrl: "https://www.pinterest.com/pin/2/", imageUrl: "https://i.pinimg.com/736x/2.jpg" },
+  ]] });
   host.ready();
   await host.listeners["pinterestView:dom-ready"]();
   await host.listeners["searchForm:submit"]({ preventDefault() {} });
 
   const panel = host.elements.resultsPanel;
   panel.clientHeight = 500;
-  panel.scrollHeight = 1200;
+  panel.scrollHeight = 1800;
   panel.scrollTop = 100;
   await host.listeners["resultsPanel:scroll"]();
   assert.equal(host.executed.includes(getAdvanceResultsScript()), false);
 
-  panel.scrollTop = 700;
+  panel.scrollTop = 1300;
   await host.listeners["resultsPanel:scroll"]();
   assert.equal(host.executed.includes(getAdvanceResultsScript()), true);
 });
@@ -1214,8 +1220,8 @@ test("JSON search pins normalize into importable results with preview sizes and 
 
   const script = getSearchApiScript('kitchen "quote"', "bm1");
   assert.match(script, /BaseSearchResource/);
-  assert.match(script, /"kitchen \\"quote\\""/);
-  assert.match(script, /"bm1"/);
+  assert.match(script, /kitchen%20%5C%22quote%5C%22/);
+  assert.match(script, /%22bm1%22/);
   assert.doesNotMatch(script, /scrollTop|scrollBy/);
 });
 
@@ -1240,10 +1246,10 @@ test("host searches through the JSON resource, paginates by bookmark, and skips 
   Object.assign(panel, { clientHeight: 500, scrollHeight: 4000, scrollTop: 0 });
   await host.listeners["resultsPanel:scroll"]();
   assert.equal(apiCalls().length, 1);
-  panel.scrollTop = 2700;
+  panel.scrollTop = 3100;
   await host.listeners["resultsPanel:scroll"]();
   assert.equal(apiCalls().length, 2);
-  assert.match(apiCalls()[1], /"next-1"/);
+  assert.match(apiCalls()[1], /%22next-1%22/);
   assert.equal(host.executed.includes(getAdvanceResultsScript()), false);
   await host.listeners["resultsPanel:scroll"]();
   assert.equal(apiCalls().length, 2, "no requests after the end bookmark");
@@ -1252,44 +1258,35 @@ test("host searches through the JSON resource, paginates by bookmark, and skips 
   await host.listeners["searchForm:submit"]({ preventDefault() {} });
   assert.equal(host.loaded.length, 1, "a new search reuses the loaded Pinterest page");
   assert.equal(apiCalls().length, 3);
-  assert.match(apiCalls()[2], /"brutalism"/);
+  assert.match(apiCalls()[2], /%22brutalism%22/);
 });
 
 test("host falls back to page scraping when the JSON resource is unavailable", async () => {
-  const host = runPlugin({ apiPages: [{ ok: false, status: 403 }] });
+  const host = runPlugin({ apiPages: [{ ok: false, status: 403 }], domPages: [[pin]] });
   host.ready();
   await host.listeners["pinterestView:dom-ready"]();
   await host.listeners["searchForm:submit"]({ preventDefault() {} });
   await host.listeners["pinterestView:did-finish-load"]();
   assert.equal(host.executed.includes(getCollectResultsScript()), true);
-  const panel = host.elements.resultsPanel;
-  Object.assign(panel, { clientHeight: 500, scrollHeight: 1200, scrollTop: 700 });
-  await host.listeners["resultsPanel:scroll"]();
-  assert.equal(host.executed.includes(getAdvanceResultsScript()), true);
 });
 
-test("a failing later JSON page retries once, then continues through the Pinterest page without losing results", async () => {
+test("DOM pagination stays available when a fallback page contains only known Pins", async () => {
+  const duplicate = { pinUrl: "https://www.pinterest.com/pin/1/", imageUrl: apiPin(1).images["736x"].url };
   const host = runPlugin({
     apiPages: [
       { ok: true, status: 200, bookmark: "next-1", pins: [apiPin(1), apiPin(2)] },
       { ok: false, status: 403 },
-      { ok: false, status: 403 },
     ],
+    domPages: [...Array(8).fill([duplicate]), [pin]],
   });
-  const timers = [];
-  host.page.setTimeout = (callback) => timers.push(callback);
-  host.ready();
-  await host.listeners["pinterestView:dom-ready"]();
-  await host.listeners["searchForm:submit"]({ preventDefault() {} });
-  await host.listeners["pinterestView:did-finish-load"]();
-  Object.assign(host.elements.resultsPanel, { clientHeight: 500, scrollHeight: 4000, scrollTop: 2700 });
+  host.page.setTimeout = (callback, ms) => require("node:timers").setTimeout(callback, ms === 500 ? 0 : ms);
+  await readyForImport(host);
+  Object.assign(host.elements.resultsPanel, { clientHeight: 500, scrollHeight: 4000, scrollTop: 3100 });
   await host.listeners["resultsPanel:scroll"]();
-  assert.equal(host.loaded.length, 1, "first failure only schedules a retry");
-  assert.equal(timers.length, 1);
-  timers.shift()();
-  await setImmediate();
-  assert.equal(host.loaded.length, 2, "second failure continues via the Pinterest search page");
+  assert.equal(host.loaded.length, 2);
   assert.equal(host.loaded[1], buildSearchUrl("interior design"));
-  await host.listeners["pinterestView:did-finish-load"]();
-  assert.equal(host.executed.includes(getCollectResultsScript()), true);
+  assert.equal(host.elements.resultsFooter.textContent, "Load more");
+  assert.equal(host.elements.resultsFooter.disabled, false);
+  host.listeners["resultsFooter:click"]();
+  assert.equal(host.executed.includes(getAdvanceResultsScript()), true);
 });

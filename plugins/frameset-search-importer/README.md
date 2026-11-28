@@ -6,7 +6,8 @@ Native Eagle importer for searching public Frame Set still-frame references and 
 
 - Frame Set keyword search through the public search endpoint.
 - Native Eagle-style dark UI with a 16:9-first results grid.
-- Infinite loading as the results panel approaches the bottom.
+- Loads more results near the bottom, with **Load more** and **Retry** controls.
+- **Refresh** reruns the current search. Reopening the plugin reruns the last keyword.
 - Image-only cards with a minimal download action on hover or keyboard focus.
 - Imports with Frame Set source URL, dimensions, brand, and tags.
 - Saves to the folder selected when each download is started.

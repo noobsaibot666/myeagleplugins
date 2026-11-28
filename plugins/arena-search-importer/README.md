@@ -22,7 +22,7 @@ that channel. When nothing matches every term of a multi-word query, the plugin
 falls back to channels for the most specific single term and says so. Link,
 video and web-page preview blocks are excluded by default (Settings → *Include
 link & video previews*). Results are shown in a stable masonry grid and the
-next page is prefetched before you reach the bottom.
+next page is prefetched before you reach the bottom. Use **Refresh** to rerun the current search or channel and **Retry** if a request fails. Reopening the plugin reruns the last keyword.
 
 Each import keeps the Are.na block URL as its source website, records the
 channel in the annotation, and can add `Are.na`, the search phrase, and the

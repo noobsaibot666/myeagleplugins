@@ -110,7 +110,6 @@ function createResultsView({
       entry.ratio = actual;
     }, { once: true });
     image.addEventListener("error", () => {
-      media.classList.add("failed");
       image.replaceWith(Object.assign(document.createElement("div"), { className: "result-card-image-error", textContent: "Image unavailable" }));
     }, { once: true });
     media.append(image);
