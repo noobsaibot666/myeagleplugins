@@ -43,7 +43,7 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
     } else {
       el.band.hidden = true;
     }
-    el.playBtn.textContent = el.video.paused ? "▶" : "❚❚";
+    el.playBtn.classList.toggle("playing", !el.video.paused);
     el.playBtn.setAttribute("aria-label", el.video.paused ? "Play" : "Pause");
   }
 

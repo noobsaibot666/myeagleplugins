@@ -457,21 +457,29 @@ async function grab(kind) {
 // Job tray
 // ---------------------------------------------------------------------------
 
+const ICONS = {
+  cancel: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  retry: '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M13.4 2.2v3.6H9.8z"/></svg>',
+  details: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.2 7h1.6v4.5H7.2zM7.2 4.5h1.6V6H7.2z"/></svg>',
+  file: '<svg viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>',
+  reveal: '<svg viewBox="0 0 16 16"><path d="M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+
+/** Short status for a job row. */
 function statusText(job) {
-  const kind = job.kind === "clip" ? "Clip" : "Frame";
   switch (job.status) {
     case "queued":
       return "Queued";
     case "running":
-      return job.progress == null ? `Extracting ${kind.toLowerCase()}…` : `Extracting ${Math.round(job.progress * 100)}%`;
+      return job.progress == null ? "Extracting" : `${Math.round(job.progress * 100)}%`;
     case "importing":
-      return "Saving to Eagle…";
+      return "Saving";
     case "done":
-      return "Saved ✓";
+      return "Saved";
     case "cancelled":
       return "Cancelled";
     default:
-      return `Failed: ${job.error}`;
+      return "Failed";
   }
 }
 
@@ -519,44 +527,50 @@ function renderJob(job) {
     img.onerror = () => (img.style.visibility = "hidden");
     const main = document.createElement("div");
     main.className = "job-main";
-    main.innerHTML = '<div class="job-name"></div><div class="job-status"><span class="job-text"></span><div class="bar"><div class="bar-fill"></div></div></div>';
+    main.innerHTML = '<span class="job-name"></span><span class="job-error"></span>';
+    const status = document.createElement("div");
+    status.className = "job-status";
+    status.innerHTML = '<div class="bar"><div class="bar-fill"></div></div><span class="job-text"></span>';
     const actions = document.createElement("div");
     actions.className = "job-actions";
-    row.append(img, main, actions);
+    row.append(img, main, status, actions);
     el.jobList.prepend(row);
     jobEls.set(job.id, row);
   }
+  const active = job.status === "running" || job.status === "importing";
   row.className = `job ${job.status}`;
   row.querySelector(".job-name").textContent = (job.result && job.result.name) || job.data.name || job.spec.label;
+  row.querySelector(".job-error").textContent = job.status === "failed" ? job.error : "";
   row.querySelector(".job-text").textContent = statusText(job);
-  row.title = `${job.spec.source.name} @ ${toTimecode(job.spec.start, job.spec.media.fps)}`;
+  row.title = job.status === "failed" ? job.error : `${job.spec.source.name} @ ${toTimecode(job.spec.start, job.spec.media.fps)}`;
   const bar = row.querySelector(".bar");
-  const active = job.status === "running" || job.status === "importing";
   bar.hidden = !active;
   bar.classList.toggle("indeterminate", active && job.progress == null);
   /** @type {HTMLElement} */ (bar.firstElementChild).style.width = job.progress == null ? "" : `${Math.round(job.progress * 100)}%`;
 
   const actions = row.querySelector(".job-actions");
   actions.textContent = "";
-  const link = (label, run) => {
+  const action = (icon, label, run) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "link-btn";
-    b.textContent = label;
+    b.className = "ctl-btn";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.innerHTML = ICONS[icon];
     b.addEventListener("click", (e) => {
       e.stopPropagation();
       run();
     });
     actions.appendChild(b);
   };
-  if (job.status === "queued" || active) link("Cancel", () => queue.cancel(job.id));
-  if (job.status === "failed" || job.status === "cancelled") link("Retry", () => queue.retry(job.id));
-  if (job.status === "failed" && job.detail) link("Details", () => toggleDetail(row, job));
+  if (job.status === "queued" || active) action("cancel", "Cancel", () => queue.cancel(job.id));
+  if (job.status === "failed" && job.detail) action("details", "Details", () => toggleDetail(row, job));
   if (job.status === "failed" && job.data.outputPath && fs.existsSync(job.data.outputPath)) {
-    link("Show file", () => eagle.shell.showItemInFolder(job.data.outputPath));
+    action("file", "Show file", () => eagle.shell.showItemInFolder(job.data.outputPath));
   }
+  if (job.status === "failed" || job.status === "cancelled") action("retry", "Retry", () => queue.retry(job.id));
   if (job.status === "done" && job.result && job.result.itemId) {
-    link("Show in Eagle", () => eagle.item.select([job.result.itemId]).catch(() => {}));
+    action("reveal", "Show in Eagle", () => eagle.item.select([job.result.itemId]).catch(() => {}));
   }
   const detail = row.querySelector(".job-detail");
   if (detail && job.status !== "failed") detail.remove();
@@ -574,30 +588,27 @@ function toggleDetail(row, job) {
 
 function renderTrayHead() {
   const c = queue.counts();
-  const total = c.queued + c.running + c.done + c.failed;
-  if (!total) {
+  const busy = c.running + c.queued;
+  el.trayCounts.textContent = "";
+  if (!(busy + c.done + c.failed)) {
     el.trayCounts.textContent = "No grabs yet";
   } else {
-    const parts = [];
-    if (c.running) parts.push(`${c.running} running`);
-    if (c.queued) parts.push(`${c.queued} queued`);
-    parts.push(`${c.done} saved`);
-    el.trayCounts.innerHTML = "";
-    el.trayCounts.append(parts.join(" · "));
-    if (c.failed) {
-      const bad = document.createElement("span");
-      bad.className = "bad";
-      bad.textContent = ` · ${c.failed} failed`;
-      el.trayCounts.append(bad);
-    }
+    const add = (text, cls = "") => {
+      if (el.trayCounts.childNodes.length) el.trayCounts.append(" · ");
+      const span = document.createElement("span");
+      if (cls) span.className = cls;
+      span.textContent = text;
+      el.trayCounts.append(span);
+    };
+    if (busy) add(`${busy} in progress`, "live");
+    if (c.done) add(`${c.done} saved`);
+    if (c.failed) add(`${c.failed} failed`, "bad");
   }
-  const busy = c.running + c.queued;
   el.trayBar.hidden = !busy;
   if (busy) {
-    const jobs = queue.list().filter((j) => j.status !== "cancelled");
-    const batch = jobs.filter((j) => j.status !== "done" || j.createdAt > Date.now() - 60000);
+    const batch = queue.list().filter((j) => j.status !== "cancelled" && (j.status !== "done" || j.createdAt > Date.now() - 60000));
     const finished = batch.filter((j) => j.status === "done" || j.status === "failed").length;
-    el.trayBarFill.style.width = `${Math.round((finished / Math.max(1, batch.length)) * 100)}%`;
+    el.trayBarFill.style.width = `${Math.max(4, Math.round((finished / Math.max(1, batch.length)) * 100))}%`;
   }
   el.clearDoneBtn.hidden = !(c.done || c.cancelled);
 }
@@ -850,6 +861,8 @@ el.resetSettingsBtn.addEventListener("click", () => {
 el.grabFrameBtn.addEventListener("click", () => grab("frame"));
 el.grabClipBtn.addEventListener("click", () => grab("clip"));
 el.reloadBtn.addEventListener("click", () => loadSelection());
+$("stepBackBtn").addEventListener("click", () => player.stepFrames(-1));
+$("stepFwdBtn").addEventListener("click", () => player.stepFrames(1));
 
 /** @param {KeyboardEvent} e */
 function onKey(e) {
