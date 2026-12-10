@@ -1,6 +1,6 @@
 # Scene Grabber Implementation Plan
 
-> **For agentic workers:** Work task by task. Steps use checkbox (`- [ ]`) syntax for tracking. Each task ends green (tests, lint, type-check) before the next starts.
+> **For agentic workers:** Work task by task. Steps use checkbox (`- [x]`) syntax for tracking. Each task ends green (tests, lint, type-check) before the next starts.
 
 **Goal:** An Eagle Window plugin that opens the videos selected in Eagle, plays them in a clean player, and grabs **still frames** and **short clips** (2 / 4 / 6 s or custom, starting at the playhead) into Eagle folders with ordered, consistent names. Grabbing must never interrupt playback: every extraction runs in a background queue with progress bars and clear failure reporting.
 
@@ -152,51 +152,51 @@ plugins/scene-grabber/
 ## Tasks
 
 ### Task 1: Scaffold
-- [ ] `node scripts/new-plugin.js scene-grabber "Scene Grabber"`
-- [ ] Set the manifest window to 1200×780, min 900×600, `devTools: false`, background `#1c1c1e`. Add `tsconfig.json` like the other plugins and a `plugin.png` logo (placeholder from `scripts/gen-placeholder-logo.js` until the real one is ready).
-- [ ] Check: manifest/package versions match, `npx tsc --noEmit -p plugins/scene-grabber` passes.
-- [ ] Commit `feat(scene-grabber): scaffold plugin`.
+- [x] `node scripts/new-plugin.js scene-grabber "Scene Grabber"`
+- [x] Set the manifest window to 1200×780, min 900×600, `devTools: false`, background `#1c1c1e`. Add `tsconfig.json` like the other plugins and a `plugin.png` logo (placeholder from `scripts/gen-placeholder-logo.js` until the real one is ready).
+- [x] Check: manifest/package versions match, `npx tsc --noEmit -p plugins/scene-grabber` passes.
+- [x] Commit `feat(scene-grabber): scaffold plugin`.
 
 ### Task 2: Pure core (test first)
-- [ ] `timecode.js`: `toTimecode(sec, fps)`, `toFileTc(sec, fps)`, `snapToFrame(sec, fps)`, handling fractional fps (23.976, 29.97).
-- [ ] `naming.js`: `buildName({pattern, video, sec, fps, type, duration, n, date})`, `sanitize()`, `uniqueName(name, existingSet)`.
-- [ ] `extract-commands.js`: `frameArgs`, `clipArgs({mode, encoder, audio, color})`, `proxyArgs`, `clamp(t, d, duration, fps)`.
-- [ ] Tests: timecode rounding at boundaries, 29.97 drift, clamping near the end, collision suffixes, illegal characters, encoder choice, fast vs accurate args.
-- [ ] Commit `feat(scene-grabber): naming, timecode and ffmpeg arg builders`.
+- [x] `timecode.js`: `toTimecode(sec, fps)`, `toFileTc(sec, fps)`, `snapToFrame(sec, fps)`, handling fractional fps (23.976, 29.97).
+- [x] `naming.js`: `buildName({pattern, video, sec, fps, type, duration, n, date})`, `sanitize()`, `uniqueName(name, existingSet)`.
+- [x] `extract-commands.js`: `frameArgs`, `clipArgs({mode, encoder, audio, color})`, `proxyArgs`, `clamp(t, d, duration, fps)`.
+- [x] Tests: timecode rounding at boundaries, 29.97 drift, clamping near the end, collision suffixes, illegal characters, encoder choice, fast vs accurate args.
+- [x] Commit `feat(scene-grabber): naming, timecode and ffmpeg arg builders`.
 
 ### Task 3: Binaries, probe, runner
-- [ ] `binaries.js`: move `which` / `verifyBinary` / detection over from `vimeo-downloader` (keep the Windows `where.exe` CRLF fix). Detect `ffmpeg`, then `ffprobe` (try next to ffmpeg first). Check `ffmpeg -encoders` once for `h264_videotoolbox`.
-- [ ] `probe.js`: run ffprobe and parse the JSON. Fall back to `<video>.duration` when ffprobe fails.
-- [ ] `ffmpeg-runner.js`: `run(args, {expectedDuration, timeout, onProgress}) → {promise, cancel}`. Parse `out_time_us` / `progress=end`, keep a ring buffer of stderr.
-- [ ] Tests: progress parsing with a fake stream, timeout kill, cancel.
-- [ ] Commit.
+- [x] `binaries.js`: move `which` / `verifyBinary` / detection over from `vimeo-downloader` (keep the Windows `where.exe` CRLF fix). Detect `ffmpeg`, then `ffprobe` (try next to ffmpeg first). Check `ffmpeg -encoders` once for `h264_videotoolbox`.
+- [x] `probe.js`: run ffprobe and parse the JSON. Fall back to `<video>.duration` when ffprobe fails.
+- [x] `ffmpeg-runner.js`: `run(args, {expectedDuration, timeout, onProgress}) → {promise, cancel}`. Parse `out_time_us` / `progress=end`, keep a ring buffer of stderr.
+- [x] Tests: progress parsing with a fake stream, timeout kill, cancel.
+- [x] Commit.
 
 ### Task 4: Job queue + Eagle import
-- [ ] `job-queue.js`: add / cancel / retry, frame jobs prioritised, configurable concurrency, events (`update`, `done`, `failed`). The runner and importer are injected.
-- [ ] `eagle-import.js`: resolve the target folder from the setting (source item's `folders[0]` / `eagle.folder.getSelected()` / chosen id), create the per-video subfolder once, look up existing names for collisions, `addFromPath`, clean up temp files, keep the file on failure.
-- [ ] Tests: concurrency cap, priority, retry after failure, import failure keeps the temp file (with a fake importer).
-- [ ] Commit.
+- [x] `job-queue.js`: add / cancel / retry, frame jobs prioritised, configurable concurrency, events (`update`, `done`, `failed`). The runner and importer are injected.
+- [x] `eagle-import.js`: resolve the target folder from the setting (source item's `folders[0]` / `eagle.folder.getSelected()` / chosen id), create the per-video subfolder once, look up existing names for collisions, `addFromPath`, clean up temp files, keep the file on failure.
+- [x] Tests: concurrency cap, priority, retry after failure, import failure keeps the temp file (with a fake importer).
+- [x] Commit.
 
 ### Task 5: Player + selection rail
-- [ ] Read the selection with video filtering, the rail with thumbnails, Reload, and `onPluginShow` refresh.
-- [ ] Player: native playback with automatic proxy fallback (progress bar on the player), custom scrubber, the clip band, timecode display, frame stepping, keyboard map.
-- [ ] Commit.
+- [x] Read the selection with video filtering, the rail with thumbnails, Reload, and `onPluginShow` refresh.
+- [x] Player: native playback with automatic proxy fallback (progress bar on the player), custom scrubber, the clip band, timecode display, frame stepping, keyboard map.
+- [x] Commit.
 
 ### Task 6: Grab actions + job tray + toasts
-- [ ] Grab Frame / Grab Clip capture `currentTime` on click and add jobs. Playback is never paused.
-- [ ] The tray shows progress per job. Header totals. Retry / Details / Show in Finder. Failure toasts stay. The tray expands when a job fails.
-- [ ] Session badges on the rail. `beforeunload` guard.
-- [ ] Commit.
+- [x] Grab Frame / Grab Clip capture `currentTime` on click and add jobs. Playback is never paused.
+- [x] The tray shows progress per job. Header totals. Retry / Details / Show in Finder. Failure toasts stay. The tray expands when a job fails.
+- [x] Session badges on the rail. `beforeunload` guard.
+- [x] Commit.
 
 ### Task 7: Settings drawer
-- [ ] All settings from "Settings drawer" above, saved in localStorage, live name preview, Re-detect binaries.
-- [ ] Commit.
+- [x] All settings from "Settings drawer" above, saved in localStorage, live name preview, Re-detect binaries.
+- [x] Commit.
 
 ### Task 8: Integration test, docs, packaging
-- [ ] `integration.test.js`: build a 10 s test clip `ffmpeg -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine -t 10`. Grab a frame at 3.2 s (check the PNG exists and is 640×360) and an accurate 4 s clip (check ffprobe duration ≈ 4.0 ± 0.05), plus a clip at 8 s clamped to 2 s. Skipped when ffmpeg is missing.
-- [ ] `README.md` for the plugin plus a line in the root README. `scripts/package-scene-grabber.py` modelled on the Frame Set packager (`dist/scene-grabber-<version>.eagleplugin`).
-- [ ] Gate: `npm --prefix plugins/scene-grabber test`, `npx eslint plugins/scene-grabber`, `npx tsc --noEmit -p plugins/scene-grabber`, `git diff --check`.
-- [ ] Commit.
+- [x] `integration.test.js`: build a 10 s test clip `ffmpeg -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine -t 10`. Grab a frame at 3.2 s (check the PNG exists and is 640×360) and an accurate 4 s clip (check ffprobe duration ≈ 4.0 ± 0.05), plus a clip at 8 s clamped to 2 s. Skipped when ffmpeg is missing.
+- [x] `README.md` for the plugin plus a line in the root README. `scripts/package-scene-grabber.py` modelled on the Frame Set packager (`dist/scene-grabber-<version>.eagleplugin`).
+- [x] Gate: `npm --prefix plugins/scene-grabber test`, `npx eslint plugins/scene-grabber`, `npx tsc --noEmit -p plugins/scene-grabber`, `git diff --check`.
+- [x] Commit.
 
 ### Task 9: Live check in Eagle (manual)
 - [ ] Import the plugin in Eagle Developer Options. Select 3 videos: H.264 MP4, ProRes MOV, HEVC.

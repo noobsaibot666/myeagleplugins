@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -6,9 +6,135 @@
     <link rel="stylesheet" href="css/style.css" />
   </head>
   <body>
-    <div id="app">
-      <p>Plugin loaded. Press F12 to open DevTools.</p>
+    <div class="app">
+      <aside class="rail" aria-label="Selected videos">
+        <div class="rail-head">
+          <span class="rail-title">Videos <span id="videoCount" class="muted">0</span></span>
+          <button id="reloadBtn" class="icon-btn" type="button" title="Reload selection from Eagle" aria-label="Reload selection">⟳</button>
+        </div>
+        <ul id="videoList" class="video-list"></ul>
+        <p id="skippedNote" class="rail-note" hidden></p>
+      </aside>
+
+      <main class="stage">
+        <div id="toolsBanner" class="banner" hidden>
+          <span id="toolsBannerText">ffmpeg not found.</span>
+          <button id="toolsBannerSettings" class="link-btn" type="button">Open Settings</button>
+        </div>
+
+        <div class="viewer">
+          <video id="video" preload="auto" playsinline></video>
+          <div id="viewerOverlay" class="viewer-overlay" hidden>
+            <div class="overlay-box">
+              <p id="overlayText">Preparing preview…</p>
+              <div class="bar"><div id="overlayBar" class="bar-fill"></div></div>
+            </div>
+          </div>
+          <div id="emptyState" class="empty-state">
+            <div class="empty-icon">▶</div>
+            <h2>Select videos in Eagle</h2>
+            <p>Select one or more videos in Eagle, then click Reload ⟳.</p>
+          </div>
+          <div id="flash" class="flash" aria-hidden="true"></div>
+        </div>
+
+        <div class="controls">
+          <div class="transport">
+            <button id="playBtn" class="play-btn" type="button" title="Play / pause (Space)" aria-label="Play">▶</button>
+            <span id="timecode" class="timecode">00:00:00:00</span>
+            <div id="scrubber" class="scrubber" role="slider" tabindex="0" aria-label="Playhead" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+              <div class="scrub-track"></div>
+              <div id="scrubPlayed" class="scrub-played"></div>
+              <div id="scrubBand" class="scrub-band"></div>
+              <div id="scrubMarks" class="scrub-marks"></div>
+              <div id="scrubHandle" class="scrub-handle"></div>
+              <div id="scrubHover" class="scrub-hover" hidden></div>
+            </div>
+            <span id="totalTime" class="total">00:00</span>
+          </div>
+
+          <div class="actions">
+            <div class="chips" role="radiogroup" aria-label="Clip length">
+              <button class="chip" type="button" data-duration="2" title="2 seconds (1)">2s</button>
+              <button class="chip" type="button" data-duration="4" title="4 seconds (2)">4s</button>
+              <button class="chip" type="button" data-duration="6" title="6 seconds (3)">6s</button>
+              <label class="chip chip-custom" title="Custom length in seconds">
+                <input id="customDuration" type="number" min="0.5" max="120" step="0.5" placeholder="—" aria-label="Custom clip length" />s
+              </label>
+            </div>
+            <span id="targetLabel" class="target-label" title="Where grabs are saved">Saving to: —</span>
+            <div class="grab-buttons">
+              <button id="grabFrameBtn" class="grab-btn" type="button" title="Grab frame (F)" disabled><span class="grab-icon">◉</span> <span>Grab Frame</span> <kbd>F</kbd></button>
+              <button id="grabClipBtn" class="grab-btn primary" type="button" title="Grab clip (C)" disabled><span class="grab-icon">▣</span> <span>Grab <span id="grabClipLen">4s</span> Clip</span> <kbd>C</kbd></button>
+            </div>
+            <button id="settingsBtn" class="icon-btn" type="button" title="Settings" aria-label="Settings" aria-expanded="false">⚙</button>
+          </div>
+        </div>
+
+        <section id="tray" class="tray collapsed" aria-label="Grab jobs">
+          <header class="tray-head">
+            <button id="trayToggle" class="tray-toggle" type="button" aria-expanded="false"><span class="caret">▸</span> Jobs</button>
+            <span id="trayCounts" class="tray-counts" role="status" aria-live="polite">No grabs yet</span>
+            <div id="trayBar" class="bar tray-bar" hidden><div id="trayBarFill" class="bar-fill"></div></div>
+            <button id="clearDoneBtn" class="link-btn" type="button" hidden>Clear finished</button>
+          </header>
+          <ul id="jobList" class="job-list"></ul>
+        </section>
+      </main>
+
+      <aside id="settingsPanel" class="settings" aria-label="Settings" hidden>
+        <header class="settings-head">
+          <h2>Settings</h2>
+          <button id="settingsClose" class="icon-btn" type="button" aria-label="Close settings">✕</button>
+        </header>
+        <div class="settings-body">
+          <fieldset>
+            <legend>Save to</legend>
+            <label><input type="radio" name="destination" value="source" /> Same folder as the source video</label>
+            <label><input type="radio" name="destination" value="selected" /> Folder selected in Eagle</label>
+            <label><input type="radio" name="destination" value="chosen" /> Choose a folder</label>
+            <select id="folderSelect" aria-label="Folder"><option value="">Loading folders…</option></select>
+            <label><input id="subfolderPerVideo" type="checkbox" /> Create a subfolder per video (“Name – Scenes”)</label>
+          </fieldset>
+          <fieldset>
+            <legend>Frames</legend>
+            <label><input type="radio" name="frameFormat" value="png" /> PNG (lossless)</label>
+            <label><input type="radio" name="frameFormat" value="jpg" /> JPG (high quality, smaller)</label>
+          </fieldset>
+          <fieldset>
+            <legend>Clips</legend>
+            <label><input type="radio" name="clipMode" value="accurate" /> Accurate: starts on the exact frame (H.264 MP4)</label>
+            <label><input type="radio" name="clipMode" value="fast" /> Fast: instant copy, may start slightly early</label>
+            <label><input id="clipAudio" type="checkbox" /> Include audio</label>
+          </fieldset>
+          <fieldset>
+            <legend>Naming</legend>
+            <input id="patternInput" type="text" spellcheck="false" aria-label="Naming pattern" />
+            <p class="hint">Tokens: <code>{video}</code> <code>{tc}</code> <code>{type}</code> <code>{n}</code> <code>{date}</code></p>
+            <p class="preview">Frame: <span id="previewFrame"></span></p>
+            <p class="preview">Clip: <span id="previewClip"></span></p>
+          </fieldset>
+          <fieldset>
+            <legend>Tags</legend>
+            <input id="tagsInput" type="text" placeholder="scene-grab, reference" aria-label="Tags" />
+            <label><input id="addKindTag" type="checkbox" /> Also tag “frame” or “clip”</label>
+          </fieldset>
+          <fieldset>
+            <legend>Performance</legend>
+            <label class="row">Parallel jobs <select id="concurrencySelect"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+          </fieldset>
+          <fieldset>
+            <legend>Tools</legend>
+            <label class="stack">ffmpeg <input id="ffmpegPath" type="text" spellcheck="false" placeholder="Auto-detect" /></label>
+            <label class="stack">ffprobe <input id="ffprobePath" type="text" spellcheck="false" placeholder="Auto-detect" /></label>
+            <div class="row"><span id="toolsStatus" class="tools-status">Checking…</span><button id="redetectBtn" class="small-btn" type="button">Re-detect</button></div>
+          </fieldset>
+          <button id="resetSettingsBtn" class="link-btn" type="button">Reset to defaults</button>
+        </div>
+      </aside>
     </div>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
     <script src="js/plugin.js"></script>
   </body>
 </html>

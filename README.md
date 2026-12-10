@@ -8,6 +8,7 @@ Local dev environment for building [Eagle](https://eagle.cool) plugins. Docs: ht
 - [Are.na Search Importer](plugins/arena-search-importer/README.md) searches image blocks and curated channels.
 - [Frame Set Search Importer](plugins/frameset-search-importer/README.md) searches widescreen stills for one-click Eagle imports.
 - [Vimeo Downloader](plugins/vimeo-downloader/README.md) downloads Vimeo videos with yt-dlp and ffmpeg and imports them into Eagle.
+- [Scene Grabber](plugins/scene-grabber/README.md) grabs frames and 2/4/6 s clips from selected Eagle videos while they play, using ffmpeg in the background.
 
 ## Layout
 
