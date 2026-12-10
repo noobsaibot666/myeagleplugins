@@ -1,0 +1,18 @@
+{
+  "id": "cool.eagle.local.scene-grabber",
+  "version": "0.1.0",
+  "name": "Scene Grabber",
+  "logo": "plugin.png",
+  "devTools": false,
+  "keywords": ["video", "frame", "clip", "still", "scene", "ffmpeg"],
+  "main": {
+    "url": "index.html",
+    "width": 1200,
+    "height": 780,
+    "minWidth": 900,
+    "minHeight": 600,
+    "resizable": true,
+    "frame": true,
+    "backgroundColor": "#1c1c1e"
+  }
+}
