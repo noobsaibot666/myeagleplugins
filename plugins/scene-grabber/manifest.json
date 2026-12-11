@@ -1,6 +1,6 @@
 {
   "id": "cool.eagle.local.scene-grabber",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "name": "Scene Grabber",
   "logo": "plugin.png",
   "devTools": false,

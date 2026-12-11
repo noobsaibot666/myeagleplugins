@@ -15,6 +15,7 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
   let fps = 25;
   let knownDuration = 0;
   let clipDuration = 0;
+  let rate = 1;
   let raf = 0;
   let metaTimer = null;
   let loadToken = 0;
@@ -70,6 +71,9 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
     el.video.pause();
     el.video.src = url;
     el.video.load();
+    // Loading a new source resets playbackRate to defaultPlaybackRate, so set both.
+    el.video.defaultPlaybackRate = rate;
+    el.video.playbackRate = rate;
     clearMetaTimer();
     metaTimer = setTimeout(() => {
       if (token === loadToken && !ready) onUnsupported("timeout");
@@ -198,6 +202,13 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
       if (media.duration) knownDuration = media.duration;
       el.total.textContent = formatClock(duration());
       render();
+    },
+    /** Playback speed; pitch is kept so 1.5×/3× audio stays natural. */
+    setPlaybackRate(value) {
+      rate = value > 0 ? value : 1;
+      el.video.preservesPitch = true;
+      el.video.defaultPlaybackRate = rate;
+      el.video.playbackRate = rate;
     },
     setMuted(muted) {
       el.video.muted = muted;

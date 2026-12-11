@@ -740,6 +740,7 @@ function renderChips() {
     chip.setAttribute("aria-checked", String(on));
   });
   player.setClipDuration(d);
+  player.setPlaybackRate(settings.clipSpeed);
   renderMute();
   updateGrabButtons();
 }

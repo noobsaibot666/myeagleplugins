@@ -8,7 +8,7 @@ Grab still frames and short clips from videos selected in Eagle and save them st
 2. Play or scrub to a moment, then:
    - **Grab Frame** (`F`) saves the frame on screen at full resolution.
    - **Grab Clip** (`C`) saves a clip that starts at the playhead. Pick **2s / 4s / 6s** (`1` `2` `3`) or type a custom length. The orange band on the play bar shows what will be captured.
-   - **Speed 1× / 1.5× / 3×** makes the saved clip play faster. The length is how much of the video is captured, so a 6 s clip at 3× plays in 2 s. The audio is sped up to match without changing pitch.
+   - **Speed 1× / 1.5× / 3×** sets the player's speed and the speed of saved clips, so what you watch is what you get. The length is how much of the video is captured, so a 6 s clip at 3× plays in 2 s. The audio is sped up to match without changing pitch.
    - The speaker button (`M`) mutes playback. It doesn't affect saved clips (see *Include audio* in Settings).
 3. Grabs run in the background: keep playing and keep grabbing. The **Jobs** panel shows progress. Failures stay on screen with **Retry** and **Details**.
 
