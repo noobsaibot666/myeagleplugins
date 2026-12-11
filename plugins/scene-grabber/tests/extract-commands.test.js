@@ -61,3 +61,24 @@ test("isVideoExtension", () => {
   assert.ok(c.isVideoExtension(".mov"));
   assert.ok(!c.isVideoExtension("png"));
 });
+
+test("speed retimes video and audio and forces a re-encode", () => {
+  const args = c.clipArgs({ src: "s", out: "o.mp4", start: 1, duration: 6, fps: 25, speed: 3 });
+  assert.equal(after(args, "-t"), "2.000000");
+  assert.equal(after(args, "-vf"), "setpts=PTS/3");
+  assert.equal(after(args, "-af"), "atempo=2,atempo=1.5");
+  const fast = c.clipArgs({ src: "s", out: "o.mp4", start: 1, duration: 3, fps: 25, mode: "fast", speed: 1.5, audio: false });
+  assert.ok(!fast.includes("copy") && fast.includes("-c:v"));
+  assert.equal(after(fast, "-vf"), "setpts=PTS/1.5");
+  assert.ok(!fast.includes("-af"));
+  assert.equal(c.clipExtension("fast", "mov", 1.5), "mp4");
+  assert.equal(c.clipExtension("fast", "mov", 1), "mov");
+  const normal = c.clipArgs({ src: "s", out: "o.mp4", start: 1, duration: 4, fps: 25 });
+  assert.ok(!normal.includes("-vf") && !normal.includes("-af"));
+});
+
+test("atempoChain stays within 0.5–2 per step", () => {
+  assert.equal(c.atempoChain(1.5), "atempo=1.5");
+  assert.equal(c.atempoChain(3), "atempo=2,atempo=1.5");
+  assert.equal(c.atempoChain(4), "atempo=2,atempo=2");
+});

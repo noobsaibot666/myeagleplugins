@@ -79,6 +79,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, .scrubber:focus
 .play-btn:active { transform: scale(.94); }
 .play-btn svg { width: 14px; height: 14px; }
 .play-btn .i-pause, .play-btn.playing .i-play { display: none; }
+#muteBtn .i-muted, #muteBtn.muted .i-sound { display: none; }
+#muteBtn.muted .i-muted { display: block; }
+#muteBtn.muted { color: var(--accent-a); }
+.speed-tag { margin-left: 5px; padding: 0 4px; border-radius: 4px; background: #ffffff2e; font-size: 11px; }
 .play-btn.playing .i-pause { display: block; }
 .timecode { min-width: 88px; color: #f0f0f1; font: 500 12.5px/1 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .total { min-width: 40px; color: var(--muted); font: 12px var(--mono); text-align: right; }

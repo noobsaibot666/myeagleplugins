@@ -41,6 +41,8 @@ const el = {
   grabFrameBtn: /** @type {HTMLButtonElement} */ ($("grabFrameBtn")),
   grabClipBtn: /** @type {HTMLButtonElement} */ ($("grabClipBtn")),
   grabClipLen: $("grabClipLen"),
+  grabClipSpeed: $("grabClipSpeed"),
+  muteBtn: $("muteBtn"),
   customDuration: /** @type {HTMLInputElement} */ ($("customDuration")),
   settingsBtn: $("settingsBtn"),
   settingsPanel: $("settingsPanel"),
@@ -403,6 +405,8 @@ function updateGrabButtons() {
   el.grabFrameBtn.disabled = !ok;
   el.grabClipBtn.disabled = !ok;
   el.grabClipLen.textContent = formatSeconds(settings.clipDuration);
+  el.grabClipSpeed.hidden = settings.clipSpeed === 1;
+  el.grabClipSpeed.textContent = `${settings.clipSpeed}×`;
 }
 
 function flash() {
@@ -430,12 +434,13 @@ async function grab(kind) {
   const snapshot = normalizeSettings(settings);
   const job = queue.add({
     kind,
-    dedupeKey: `${entry.id}:${kind}:${frameIndex(start, media.fps)}:${range.duration}`,
+    dedupeKey: `${entry.id}:${kind}:${frameIndex(start, media.fps)}:${range.duration}:${kind === "clip" ? snapshot.clipSpeed : 1}`,
     spec: {
       kind,
       source: { id: entry.id, name: entry.name, filePath: entry.filePath, ext: entry.ext, folders: entry.item.folders || [] },
       start: range.start,
       duration: range.duration,
+      speed: kind === "clip" ? snapshot.clipSpeed : 1,
       media: { fps: media.fps, height: media.height, color: media.color, duration: media.duration },
       settings: snapshot,
       n: nextCounter(localStorage, entry.id),
@@ -444,7 +449,7 @@ async function grab(kind) {
       encoder: bins.encoder,
       entryId: entry.id,
       thumb: entry.thumb,
-      label: buildName({ pattern: snapshot.pattern, video: entry.name, sec: range.start, fps: media.fps, kind, duration: range.duration, n: 1 }),
+      label: buildName({ pattern: snapshot.pattern, video: entry.name, sec: range.start, fps: media.fps, kind, duration: range.duration, speed: kind === "clip" ? snapshot.clipSpeed : 1, n: 1 }),
     },
   });
   if (!entry.marks.some((m) => m.jobId === job.id)) {
@@ -729,14 +734,39 @@ function renderChips() {
   custom.classList.toggle("active", !preset);
   if (!preset && document.activeElement !== el.customDuration) el.customDuration.value = String(d);
   if (preset && document.activeElement !== el.customDuration) el.customDuration.value = "";
+  document.querySelectorAll(".chip[data-speed]").forEach((chip) => {
+    const on = Number(/** @type {HTMLElement} */ (chip).dataset.speed) === settings.clipSpeed;
+    chip.classList.toggle("active", on);
+    chip.setAttribute("aria-checked", String(on));
+  });
   player.setClipDuration(d);
+  renderMute();
   updateGrabButtons();
 }
 
-function setDuration(sec) {
-  settings = normalizeSettings({ ...settings, clipDuration: sec });
+function renderMute() {
+  player.setMuted(settings.muted);
+  el.muteBtn.classList.toggle("muted", settings.muted);
+  el.muteBtn.setAttribute("aria-pressed", String(settings.muted));
+  el.muteBtn.setAttribute("aria-label", settings.muted ? "Unmute" : "Mute");
+  el.muteBtn.title = settings.muted ? "Unmute (M)" : "Mute (M)";
+}
+
+function updateSetting(patch) {
+  settings = normalizeSettings({ ...settings, ...patch });
   saveSettings(localStorage, settings);
   renderChips();
+  renderNamePreview();
+}
+
+const toggleMute = () => updateSetting({ muted: !settings.muted });
+el.muteBtn.addEventListener("click", toggleMute);
+document.querySelectorAll(".chip[data-speed]").forEach((chip) =>
+  chip.addEventListener("click", () => updateSetting({ clipSpeed: Number(/** @type {HTMLElement} */ (chip).dataset.speed) }))
+);
+
+function setDuration(sec) {
+  updateSetting({ clipDuration: sec });
 }
 
 document.querySelectorAll(".chip[data-duration]").forEach((chip) =>
@@ -781,7 +811,8 @@ function renderNamePreview() {
   const video = entry ? entry.name : "My Video";
   const fps = entry && entry.media ? entry.media.fps : 25;
   el.previewFrame.textContent = `${buildName({ pattern: el.patternInput.value, video, sec: 83.48, fps, kind: "frame", n: 1 })}.${settings.frameFormat}`;
-  el.previewClip.textContent = `${buildName({ pattern: el.patternInput.value, video, sec: 83.48, fps, kind: "clip", duration: settings.clipDuration, n: 2 })}.${settings.clipMode === "fast" && entry ? entry.ext : "mp4"}`;
+  const clipExt = settings.clipMode === "fast" && settings.clipSpeed === 1 && entry ? entry.ext : "mp4";
+  el.previewClip.textContent = `${buildName({ pattern: el.patternInput.value, video, sec: 83.48, fps, kind: "clip", duration: settings.clipDuration, speed: settings.clipSpeed, n: 2 })}.${clipExt}`;
 }
 
 function readSettingsForm() {
@@ -874,6 +905,7 @@ function onKey(e) {
     " ": () => player.togglePlay(),
     f: () => grab("frame"),
     c: () => grab("clip"),
+    m: () => toggleMute(),
     1: () => setDuration(2),
     2: () => setDuration(4),
     3: () => setDuration(6),

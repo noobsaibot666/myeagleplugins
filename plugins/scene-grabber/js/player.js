@@ -199,6 +199,9 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
       el.total.textContent = formatClock(duration());
       render();
     },
+    setMuted(muted) {
+      el.video.muted = muted;
+    },
     setClipDuration(sec) {
       clipDuration = sec;
       render();

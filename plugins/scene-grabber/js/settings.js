@@ -13,6 +13,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   clipMode: "accurate", // "accurate" | "fast"
   clipAudio: true,
   clipDuration: 4,
+  clipSpeed: 1, // 1 | 1.5 | 3
+  muted: false,
   pattern: DEFAULT_PATTERN,
   tags: "scene-grab",
   addKindTag: true,
@@ -35,6 +37,8 @@ function normalizeSettings(raw) {
     frameFormat: oneOf(s.frameFormat, ["png", "jpg"], d.frameFormat),
     clipMode: oneOf(s.clipMode, ["accurate", "fast"], d.clipMode),
     clipAudio: typeof s.clipAudio === "boolean" ? s.clipAudio : d.clipAudio,
+    clipSpeed: [1, 1.5, 3].includes(Number(s.clipSpeed)) ? Number(s.clipSpeed) : d.clipSpeed,
+    muted: typeof s.muted === "boolean" ? s.muted : d.muted,
     clipDuration: Number.isFinite(duration) && duration >= 0.5 && duration <= 120 ? Math.round(duration * 10) / 10 : d.clipDuration,
     pattern: normalizePattern(s.pattern),
     tags: typeof s.tags === "string" ? s.tags.slice(0, 300) : d.tags,

@@ -7,13 +7,16 @@ Grab still frames and short clips from videos selected in Eagle and save them st
 1. Select one or more videos in Eagle (other items are skipped), then open **Scene Grabber**. Selecting different videos and returning to the window reloads them; **⟳** reloads by hand.
 2. Play or scrub to a moment, then:
    - **Grab Frame** (`F`) saves the frame on screen at full resolution.
-   - **Grab Clip** (`C`) saves a clip that starts at the playhead. Pick **2s / 4s / 6s** (`1` `2` `3`) or type a custom length. The blue band on the play bar shows what will be captured.
+   - **Grab Clip** (`C`) saves a clip that starts at the playhead. Pick **2s / 4s / 6s** (`1` `2` `3`) or type a custom length. The orange band on the play bar shows what will be captured.
+   - **Speed 1× / 1.5× / 3×** makes the saved clip play faster. The length is how much of the video is captured, so a 6 s clip at 3× plays in 2 s. The audio is sped up to match without changing pitch.
+   - The speaker button (`M`) mutes playback. It doesn't affect saved clips (see *Include audio* in Settings).
 3. Grabs run in the background: keep playing and keep grabbing. The **Jobs** panel shows progress. Failures stay on screen with **Retry** and **Details**.
 
 | Key | Action |
 |---|---|
 | Space | Play / pause |
 | F / C | Grab frame / clip |
+| M | Mute / unmute playback |
 | 1 / 2 / 3 | Clip length 2 / 4 / 6 s |
 | ← / → | Step one frame |
 | Shift + ← / → | Jump 1 s |
@@ -21,13 +24,13 @@ Grab still frames and short clips from videos selected in Eagle and save them st
 
 ## Naming
 
-Default: `{video}_{tc}_{type}`, for example `Interstellar_00-01-23-12_frame.png` and `Interstellar_00-01-23-12_clip-4s.mp4`. The timecode (`HH-MM-SS-FF`) is zero-padded, so sorting by name in Eagle shows grabs in timeline order. Other tokens: `{n}` (grab number per video) and `{date}`. Duplicate names get `_2`, `_3`. Each item's annotation records the source video, timecode and source item id.
+Default: `{video}_{tc}_{type}`, for example `Interstellar_00-01-23-12_frame.png`, `Interstellar_00-01-23-12_clip-4s.mp4`, and `Interstellar_00-01-23-12_clip-6s-3x.mp4` for a sped-up clip. The timecode (`HH-MM-SS-FF`) is zero-padded, so sorting by name in Eagle shows grabs in timeline order. Other tokens: `{n}` (grab number per video) and `{date}`. Duplicate names get `_2`, `_3`. Each item's annotation records the source video, timecode and source item id.
 
 ## Settings
 
 - **Save to:** the source video's folder (default), the folder selected in Eagle, or a chosen folder, optionally inside a `<Video> – Scenes` subfolder.
 - **Frames:** PNG or JPG.
-- **Clips:** *Accurate* (H.264 MP4, starts on the exact frame, hardware-encoded on macOS) or *Fast* (stream copy, instant, may start on the nearest earlier keyframe). Audio on/off.
+- **Clips:** *Accurate* (H.264 MP4, starts on the exact frame, hardware-encoded on macOS) or *Fast* (stream copy, instant, may start on the nearest earlier keyframe; sped-up clips are always re-encoded). Audio on/off.
 - **Tags**, **parallel jobs** (1–4), and **ffmpeg/ffprobe paths**.
 
 ## How it works
