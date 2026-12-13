@@ -95,10 +95,12 @@ test("takenNames and reserveName", async () => {
   assert.ok(names.has("taken") && names.has("new"));
 });
 
-test("clip speed and mute are validated", () => {
-  assert.equal(normalizeSettings({ clipSpeed: 3 }).clipSpeed, 3);
-  assert.equal(normalizeSettings({ clipSpeed: "1.5" }).clipSpeed, 1.5);
-  assert.equal(normalizeSettings({ clipSpeed: 2 }).clipSpeed, 1);
+test("preview speed and mute are validated; old clipSpeed setting migrates", () => {
+  assert.equal(normalizeSettings({ playbackSpeed: 3 }).playbackSpeed, 3);
+  assert.equal(normalizeSettings({ playbackSpeed: "1.5" }).playbackSpeed, 1.5);
+  assert.equal(normalizeSettings({ playbackSpeed: 2 }).playbackSpeed, 1);
+  assert.equal(normalizeSettings({ clipSpeed: 3 }).playbackSpeed, 3);
+  assert.ok(!("clipSpeed" in normalizeSettings({ clipSpeed: 3 })));
   assert.equal(normalizeSettings({ muted: true }).muted, true);
   assert.equal(normalizeSettings({ muted: "yes" }).muted, false);
 });

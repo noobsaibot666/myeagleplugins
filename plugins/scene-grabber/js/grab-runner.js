@@ -25,7 +25,7 @@ class GrabError extends Error {
  * @typedef {{
  *   kind: "frame"|"clip",
  *   source: {id: string, name: string, filePath: string, ext: string, folders: string[]},
- *   start: number, duration: number, speed?: number,
+ *   start: number, duration: number,
  *   media: {fps: number, height: number, color?: object, duration: number},
  *   settings: ReturnType<typeof import("./settings").normalizeSettings>,
  *   n: number, tags: string[], ffmpeg: string, encoder: string
@@ -44,8 +44,7 @@ function createGrabRunner({ importer, run = runFfmpeg, fsImpl = fs, tempRoot = T
     if (!source.filePath || !fsImpl.existsSync(source.filePath)) {
       throw new GrabError("Source file not found on disk.", source.filePath || "");
     }
-    const speed = spec.speed || 1;
-    const ext = kind === "frame" ? settings.frameFormat : clipExtension(settings.clipMode, source.ext, speed);
+    const ext = kind === "frame" ? settings.frameFormat : clipExtension(settings.clipMode, source.ext);
     const dir = path.join(tempRoot, job.id);
     fsImpl.mkdirSync(dir, { recursive: true });
     const out = path.join(dir, `${job.data.name}.${ext}`);
@@ -63,10 +62,9 @@ function createGrabRunner({ importer, run = runFfmpeg, fsImpl = fs, tempRoot = T
             audio: settings.clipAudio,
             height: media.height,
             color: media.color,
-            speed,
           });
     const task = run(spec.ffmpeg, args, {
-      expectedDuration: kind === "clip" ? spec.duration / speed : 0,
+      expectedDuration: kind === "clip" ? spec.duration : 0,
       timeout: kind === "clip" ? CLIP_TIMEOUT : FRAME_TIMEOUT,
       onProgress: kind === "clip" ? (f) => ctx.progress(f) : undefined,
     });
@@ -112,7 +110,6 @@ function createGrabRunner({ importer, run = runFfmpeg, fsImpl = fs, tempRoot = T
         fps: media.fps,
         kind,
         duration: spec.duration,
-        speed: spec.speed || 1,
         n: spec.n,
       });
       const name = uniqueName(base, await importer.takenNames(folderId));
@@ -130,8 +127,7 @@ function createGrabRunner({ importer, run = runFfmpeg, fsImpl = fs, tempRoot = T
     const annotation = [
       `Source: ${source.name}.${source.ext}`,
       `Timecode: ${toTimecode(spec.start, media.fps)}`,
-      kind === "clip" ? `Length: ${formatSeconds(spec.duration)} of source` : "",
-      kind === "clip" && spec.speed && spec.speed !== 1 ? `Speed: ${spec.speed}×` : "",
+      kind === "clip" ? `Length: ${formatSeconds(spec.duration)}` : "",
       `Eagle item: ${source.id}`,
     ]
       .filter(Boolean)

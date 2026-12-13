@@ -8,13 +8,15 @@ Grab still frames and short clips from videos selected in Eagle and save them st
 2. Play or scrub to a moment, then:
    - **Grab Frame** (`F`) saves the frame on screen at full resolution.
    - **Grab Clip** (`C`) saves a clip that starts at the playhead. Pick **2s / 4s / 6s** (`1` `2` `3`) or type a custom length. The orange band on the play bar shows what will be captured.
-   - **Speed 1× / 1.5× / 3×** sets the player's speed and the speed of saved clips, so what you watch is what you get. The length is how much of the video is captured, so a 6 s clip at 3× plays in 2 s. The audio is sped up to match without changing pitch.
+   - **Preview speed 1× / 1.5× / 3×** changes only how fast the player plays. Grabs are always saved at normal speed: a 6 s clip is 6 s long whatever speed you watched it at.
    - The speaker button (`M`) mutes playback. It doesn't affect saved clips (see *Include audio* in Settings).
 3. Grabs run in the background: keep playing and keep grabbing. The **Jobs** panel shows progress. Failures stay on screen with **Retry** and **Details**.
 
 | Key | Action |
 |---|---|
 | Space | Play / pause |
+| J / K / L | Play backward / stop / play forward. Press J or L again to go faster (1×, 1.5×, 2×, 3×, 4×, 8×) |
+| K + J / L | Hold K and tap J or L to step one frame |
 | F / C | Grab frame / clip |
 | M | Mute / unmute playback |
 | 1 / 2 / 3 | Clip length 2 / 4 / 6 s |
@@ -24,7 +26,7 @@ Grab still frames and short clips from videos selected in Eagle and save them st
 
 ## Naming
 
-Default: `{video}_{tc}_{type}`, for example `Interstellar_00-01-23-12_frame.png`, `Interstellar_00-01-23-12_clip-4s.mp4`, and `Interstellar_00-01-23-12_clip-6s-3x.mp4` for a sped-up clip. The timecode (`HH-MM-SS-FF`) is zero-padded, so sorting by name in Eagle shows grabs in timeline order. Other tokens: `{n}` (grab number per video) and `{date}`. Duplicate names get `_2`, `_3`. Each item's annotation records the source video, timecode and source item id.
+Default: `{video}_{tc}_{type}`, for example `Interstellar_00-01-23-12_frame.png` and `Interstellar_00-01-23-12_clip-4s.mp4`. The timecode (`HH-MM-SS-FF`) is zero-padded, so sorting by name in Eagle shows grabs in timeline order. Other tokens: `{n}` (grab number per video) and `{date}`. Duplicate names get `_2`, `_3`. Each item's annotation records the source video, timecode and source item id.
 
 ## Settings
 

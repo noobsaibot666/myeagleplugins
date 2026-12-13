@@ -4,14 +4,17 @@
 const { toTimecode, formatClock, safeFps } = require("./timecode");
 
 const METADATA_TIMEOUT = 10000;
+/** J/L shuttle speeds: each press of the same key moves one step up. */
+const SHUTTLE_SPEEDS = [1, 1.5, 2, 3, 4, 8];
 
 /**
  * Video preview with a custom scrubber. Only chooses timestamps; extraction never reads from it.
  * @param {{video: HTMLVideoElement, playBtn: HTMLButtonElement, timecode: HTMLElement, total: HTMLElement,
  *   scrubber: HTMLElement, played: HTMLElement, band: HTMLElement, handle: HTMLElement, hover: HTMLElement, marks: HTMLElement}} el
- * @param {{onLoaded?: () => void, onUnsupported?: (reason: string) => void}} hooks
+ * @param {{onLoaded?: () => void, onUnsupported?: (reason: string) => void,
+ *   onShuttle?: (state: {direction: number, speed: number}) => void}} hooks
  */
-function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}) {
+function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {}, onShuttle = () => {} } = {}) {
   let fps = 25;
   let knownDuration = 0;
   let clipDuration = 0;
@@ -22,6 +25,12 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
   let dragging = false;
   let resumeAfterDrag = false;
   let ready = false;
+  // Shuttle (J/K/L): direction 1 = forward, -1 = reverse, 0 = off. Reverse is driven by seeking,
+  // because Chromium can't play backwards.
+  let shuttleDir = 0;
+  let shuttleLevel = 0;
+  let reverseRaf = 0;
+  let reverseLast = 0;
 
   const duration = () => {
     const d = el.video.duration;
@@ -44,8 +53,9 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
     } else {
       el.band.hidden = true;
     }
-    el.playBtn.classList.toggle("playing", !el.video.paused);
-    el.playBtn.setAttribute("aria-label", el.video.paused ? "Play" : "Pause");
+    const moving = !el.video.paused || shuttleDir < 0;
+    el.playBtn.classList.toggle("playing", moving);
+    el.playBtn.setAttribute("aria-label", moving ? "Pause" : "Play");
   }
 
   function loop() {
@@ -64,6 +74,7 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
 
   /** @param {string} url @param {{fps?: number, duration?: number}} [media] */
   function load(url, media = {}) {
+    stopShuttle();
     const token = ++loadToken;
     ready = false;
     fps = safeFps(media.fps);
@@ -83,6 +94,7 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
   }
 
   function unload() {
+    stopShuttle();
     loadToken++;
     ready = false;
     clearMetaTimer();
@@ -115,6 +127,10 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
   for (const type of ["play", "pause", "seeked", "timeupdate", "ended"]) {
     el.video.addEventListener(type, () => (type === "play" ? kick() : render()));
   }
+  // Forward shuttle ends whenever native playback stops (end of video, window hidden, etc.).
+  el.video.addEventListener("pause", () => {
+    if (shuttleDir > 0) stopShuttle();
+  });
 
   const isReady = () => ready;
 
@@ -125,8 +141,81 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
     render();
   }
 
+  function applyRate(value) {
+    el.video.preservesPitch = true;
+    el.video.defaultPlaybackRate = value;
+    el.video.playbackRate = value;
+  }
+
+  function stopReverse() {
+    if (reverseRaf) cancelAnimationFrame(reverseRaf);
+    reverseRaf = 0;
+  }
+
+  /** Ends any J/L shuttle and returns to the base speed (the speed buttons). */
+  function stopShuttle() {
+    const wasActive = shuttleDir !== 0;
+    stopReverse();
+    shuttleDir = 0;
+    shuttleLevel = 0;
+    applyRate(rate);
+    if (wasActive) onShuttle({ direction: 0, speed: rate });
+  }
+
+  function reverseTick(now) {
+    if (shuttleDir >= 0) return;
+    const speed = SHUTTLE_SPEEDS[shuttleLevel];
+    if (!el.video.seeking) {
+      const elapsed = reverseLast ? (now - reverseLast) / 1000 : 0;
+      reverseLast = now;
+      const next = (el.video.currentTime || 0) - elapsed * speed;
+      if (next <= 0) {
+        el.video.currentTime = 0;
+        stopShuttle();
+        render();
+        return;
+      }
+      el.video.currentTime = next;
+    }
+    render();
+    reverseRaf = requestAnimationFrame(reverseTick);
+  }
+
+  /** J (direction -1) or L (direction 1). Pressing the same key again goes one speed faster. */
+  function shuttle(direction) {
+    if (!ready) return;
+    const moving = direction > 0 ? !el.video.paused && shuttleDir > 0 : shuttleDir < 0;
+    shuttleLevel = moving ? Math.min(SHUTTLE_SPEEDS.length - 1, shuttleLevel + 1) : 0;
+    shuttleDir = direction;
+    const speed = SHUTTLE_SPEEDS[shuttleLevel];
+    if (direction > 0) {
+      stopReverse();
+      applyRate(speed);
+      if (el.video.paused) el.video.play().catch(() => {});
+    } else {
+      el.video.pause();
+      if (!reverseRaf) {
+        reverseLast = 0;
+        reverseRaf = requestAnimationFrame(reverseTick);
+      }
+    }
+    onShuttle({ direction, speed });
+    render();
+  }
+
+  /** K: stop. */
+  function stop() {
+    el.video.pause();
+    stopShuttle();
+    render();
+  }
+
   function togglePlay() {
     if (!ready) return;
+    if (shuttleDir !== 0) {
+      stop();
+      return;
+    }
     if (el.video.paused) {
       if (el.video.ended) el.video.currentTime = 0;
       el.video.play().catch(() => {});
@@ -135,6 +224,7 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
 
   function stepFrames(n) {
     if (!ready) return;
+    if (shuttleDir !== 0) stopShuttle();
     el.video.pause();
     // Aim at the middle of the target frame so float error never lands on its neighbour.
     const current = Math.floor(el.video.currentTime * fps + 1e-4);
@@ -150,6 +240,7 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
   el.scrubber.addEventListener("pointerdown", (e) => {
     if (!ready) return;
     dragging = true;
+    if (shuttleDir < 0) stopShuttle();
     resumeAfterDrag = !el.video.paused;
     el.video.pause();
     el.scrubber.setPointerCapture(e.pointerId);
@@ -192,6 +283,8 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
     unload,
     isReady,
     togglePlay,
+    shuttle,
+    stop,
     stepFrames,
     seekBy: (sec) => seekTo((el.video.currentTime || 0) + sec),
     seekTo,
@@ -206,9 +299,7 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
     /** Playback speed; pitch is kept so 1.5×/3× audio stays natural. */
     setPlaybackRate(value) {
       rate = value > 0 ? value : 1;
-      el.video.preservesPitch = true;
-      el.video.defaultPlaybackRate = rate;
-      el.video.playbackRate = rate;
+      if (shuttleDir === 0) applyRate(rate);
     },
     setMuted(muted) {
       el.video.muted = muted;
@@ -219,9 +310,10 @@ function createPlayer(el, { onLoaded = () => {}, onUnsupported = () => {} } = {}
     },
     destroy() {
       if (raf) cancelAnimationFrame(raf);
+      stopReverse();
       clearMetaTimer();
     },
   };
 }
 
-module.exports = { createPlayer };
+module.exports = { createPlayer, SHUTTLE_SPEEDS };

@@ -18,10 +18,9 @@ function sanitize(value, maxLength = MAX_NAME_LENGTH) {
   return cleaned.slice(0, maxLength).trim();
 }
 
-/** "frame", "clip-4s", or "clip-4s-3x" for sped-up clips. */
-function typeLabel(kind, duration, speed = 1) {
-  if (kind !== "clip") return "frame";
-  return `clip-${formatSeconds(duration)}${speed && speed !== 1 ? `-${speed}x` : ""}`;
+/** "frame" or "clip-4s". */
+function typeLabel(kind, duration) {
+  return kind === "clip" ? `clip-${formatSeconds(duration)}` : "frame";
 }
 
 function formatDate(date) {
@@ -37,13 +36,13 @@ function normalizePattern(pattern) {
 
 /**
  * Builds the item name (without extension) for a grab.
- * @param {{pattern?: string, video: string, sec: number, fps: number, kind: "frame"|"clip", duration?: number, speed?: number, n?: number, date?: Date}} input
+ * @param {{pattern?: string, video: string, sec: number, fps: number, kind: "frame"|"clip", duration?: number, n?: number, date?: Date}} input
  */
-function buildName({ pattern, video, sec, fps, kind, duration = 0, speed = 1, n = 1, date }) {
+function buildName({ pattern, video, sec, fps, kind, duration = 0, n = 1, date }) {
   const values = {
     video: sanitize(video, 80) || "video",
     tc: toFileTimecode(sec, fps),
-    type: typeLabel(kind, duration, speed),
+    type: typeLabel(kind, duration),
     n: String(Math.max(1, Math.floor(n) || 1)).padStart(3, "0"),
     date: formatDate(date),
   };

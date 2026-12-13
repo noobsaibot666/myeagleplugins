@@ -85,6 +85,25 @@ test("missing source and ffmpeg errors give clear messages", async () => {
   await assert.rejects(f.runner(f.job(), f.ctx), (e) => e.userMessage === "Extraction failed (ffmpeg exit 1)." && /moov atom/.test(e.detail));
 });
 
+test("a stray speed on the spec never reaches ffmpeg or the name", async () => {
+  const seen = [];
+  const s = setup();
+  const runner = require("../js/grab-runner").createGrabRunner({
+    importer: { resolveTargetFolder: async () => ({ folderId: "F1", note: "" }), takenNames: async () => new Set(), reserveName: async () => {}, importFile: async (o) => (seen.push(o.name), "X") },
+    run: (_bin, args) => {
+      seen.push(args.join(" "));
+      require("node:fs").writeFileSync(args.at(-1), "x");
+      return { promise: Promise.resolve({ code: 0 }), cancel() {} };
+    },
+    tempRoot: require("node:path").join(s.tmp, "out2"),
+  });
+  const job = s.job({ kind: "clip", duration: 4, speed: 3 });
+  await runner(job, s.ctx);
+  assert.ok(!/setpts|atempo/.test(seen[0]));
+  assert.ok(/-t 4\.000000/.test(seen[0]));
+  assert.equal(seen[1], "Clip_00-00-03-05_clip-4s");
+});
+
 test("subfolder setting routes into the per-video folder", async () => {
   const s = setup();
   const job = s.job({ settings: normalizeSettings({ subfolderPerVideo: true }) });

@@ -30,8 +30,6 @@ test("uniqueName appends numeric suffixes case-insensitively", () => {
   assert.equal(n.uniqueName("Other", taken), "Other");
 });
 
-test("sped-up clips carry the speed in the name", () => {
-  assert.equal(n.buildName({ video: "A", sec: 0, fps: 25, kind: "clip", duration: 4, speed: 3 }), "A_00-00-00-00_clip-4s-3x");
-  assert.equal(n.buildName({ video: "A", sec: 0, fps: 25, kind: "clip", duration: 4, speed: 1.5 }), "A_00-00-00-00_clip-4s-1.5x");
-  assert.equal(n.typeLabel("frame", 0, 3), "frame");
+test("names never mention a preview speed", () => {
+  assert.equal(n.buildName({ video: "A", sec: 0, fps: 25, kind: "clip", duration: 4, speed: 3 }), "A_00-00-00-00_clip-4s");
 });

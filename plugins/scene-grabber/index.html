@@ -36,6 +36,7 @@
             <p>Select one or more videos in Eagle, then click Reload.</p>
           </div>
           <div id="flash" class="flash" aria-hidden="true"></div>
+          <div id="shuttleBadge" class="shuttle-badge" role="status" hidden></div>
         </div>
 
         <div class="controls">
@@ -78,10 +79,10 @@
                 <input id="customDuration" type="number" min="0.5" max="120" step="0.5" placeholder="…" aria-label="Custom clip length" />s
               </label>
             </div>
-            <div class="chips" role="radiogroup" aria-label="Speed" title="Speed: playback and saved clips">
-              <button class="chip" type="button" data-speed="1" title="Normal speed (playback and clips)">1×</button>
-              <button class="chip" type="button" data-speed="1.5" title="1.5× playback; clips saved at 1.5×">1.5×</button>
-              <button class="chip" type="button" data-speed="3" title="3× playback; clips saved at 3×">3×</button>
+            <div class="chips" role="radiogroup" aria-label="Preview speed" title="Preview speed only: grabs are always saved at normal speed">
+              <button class="chip" type="button" data-speed="1" title="Normal preview speed">1×</button>
+              <button class="chip" type="button" data-speed="1.5" title="Preview at 1.5×">1.5×</button>
+              <button class="chip" type="button" data-speed="3" title="Preview at 3×">3×</button>
             </div>
             <span id="targetLabel" class="target-label" title="Where grabs are saved">Saving to: —</span>
             <div class="grab-buttons">
@@ -91,7 +92,7 @@
               </button>
               <button id="grabClipBtn" class="grab-btn primary" type="button" title="Grab clip (C)" disabled>
                 <svg viewBox="0 0 16 16"><rect x="2" y="4" width="9" height="8" rx="1.5"/><path d="M11.8 7l2.7-1.8v5.6L11.8 9z"/></svg>
-                <span><span id="grabClipLen">4s</span> Clip<span id="grabClipSpeed" class="speed-tag" hidden></span></span><kbd>C</kbd>
+                <span><span id="grabClipLen">4s</span> Clip</span><kbd>C</kbd>
               </button>
             </div>
             <button id="settingsBtn" class="ctl-btn bordered" type="button" title="Settings" aria-label="Settings" aria-expanded="false">

@@ -11,7 +11,7 @@ const { isVideoExtension, clampRange, proxyArgs } = require(modulePath("extract-
 const { snapToFrame, frameIndex, formatClock, formatSeconds, toTimecode } = require(modulePath("timecode"));
 const { buildName } = require(modulePath("naming"));
 const { runFfmpeg, summarizeStderr } = require(modulePath("ffmpeg-runner"));
-const { probeFile } = require(modulePath("probe"));
+const { probeFile, canPlayNatively } = require(modulePath("probe"));
 const { detectBinaries } = require(modulePath("binaries"));
 const { createJobQueue } = require(modulePath("job-queue"));
 const { createEagleImporter } = require(modulePath("eagle-import"));
@@ -41,7 +41,7 @@ const el = {
   grabFrameBtn: /** @type {HTMLButtonElement} */ ($("grabFrameBtn")),
   grabClipBtn: /** @type {HTMLButtonElement} */ ($("grabClipBtn")),
   grabClipLen: $("grabClipLen"),
-  grabClipSpeed: $("grabClipSpeed"),
+  shuttleBadge: $("shuttleBadge"),
   muteBtn: $("muteBtn"),
   customDuration: /** @type {HTMLInputElement} */ ($("customDuration")),
   settingsBtn: $("settingsBtn"),
@@ -74,7 +74,7 @@ const el = {
 /**
  * @typedef {{id: string, item: EagleItemObject, name: string, ext: string, filePath: string, fileURL: string,
  *   thumb: string, media: any, probing: Promise<any>|null, probeError: string,
- *   proxy: {status: "none"|"building"|"ready"|"failed", progress: number, path: string, error: string},
+ *   proxy: {status: "none"|"queued"|"building"|"ready"|"failed", progress: number, path: string, error: string},
  *   counts: {frame: number, clip: number, failed: number}, marks: {t: number, kind: string, jobId?: string}[]}} Entry
  */
 
@@ -122,11 +122,30 @@ const player = createPlayer(
       hideOverlay();
       updateGrabButtons();
     },
-    onUnsupported: () => {
+    onUnsupported: (reason) => {
       const entry = entries[current];
-      if (entry && entry.proxy.status !== "ready") startProxy(entry);
-      else if (entry) showOverlay("This video can't be previewed.", null, true);
+      if (!entry) return;
       updateGrabButtons();
+      if (entry.proxy.status === "ready") {
+        showOverlay("This video can't be previewed.", null, true);
+        return;
+      }
+      if (reason === "timeout") {
+        // Slow to load is not the same as unplayable: big files on external drives take a while.
+        ensureProbe(entry)
+          .then((media) => {
+            if (entries[current] !== entry || player.isReady()) return;
+            if (canPlayNatively(media, entry.ext)) showOverlay("Still loading… (large file or slow drive)", null);
+            else requestProxy(entry, { urgent: true });
+          })
+          .catch(() => requestProxy(entry, { urgent: true }));
+        return;
+      }
+      requestProxy(entry, { urgent: true });
+    },
+    onShuttle: ({ direction, speed }) => {
+      el.shuttleBadge.hidden = direction === 0;
+      el.shuttleBadge.textContent = `${direction < 0 ? "◀◀" : "▶▶"} ${speed}×`;
     },
   }
 );
@@ -188,8 +207,9 @@ async function loadSelection({ auto = false } = {}) {
       name: item.name,
       ext: String(item.ext || "").toLowerCase(),
       filePath: item.filePath,
-      fileURL: item.fileURL || pathToFileURL(item.filePath).href,
-      thumb: item.thumbnailURL,
+      // Build links from paths: Eagle's own fileURL isn't encoded, so names with # % ? fail to load.
+      fileURL: pathToFileURL(item.filePath).href,
+      thumb: item.thumbnailPath ? pathToFileURL(item.thumbnailPath).href : item.thumbnailURL,
       media: null,
       probing: null,
       probeError: "",
@@ -242,6 +262,8 @@ function renderRail() {
     if (entry.counts.clip) meta.append(badge(`▣ ${entry.counts.clip}`, "Clips grabbed"));
     if (entry.counts.failed) meta.append(badge(`✕ ${entry.counts.failed}`, "Failed grabs", "warn"));
     if (entry.proxy.status === "building") meta.append(badge(`preview ${Math.round(entry.proxy.progress * 100)}%`, "Preparing preview"));
+    if (entry.proxy.status === "queued") meta.append(badge("preview queued", "Waiting to prepare a preview"));
+    if (entry.proxy.status === "failed") meta.append(badge("no preview", entry.proxy.error, "warn"));
     if (entry.probeError) meta.append(badge("unreadable", entry.probeError, "warn"));
 
     li.append(thumb, name, meta);
@@ -273,14 +295,7 @@ function selectVideo(index) {
   const entry = entries[index];
   renderRail();
   hideOverlay();
-  if (entry.proxy.status === "ready") player.load(pathToFileURL(entry.proxy.path).href, entry.media || {});
-  else if (entry.proxy.status === "building") {
-    player.unload();
-    showOverlay("Preparing preview…", entry.proxy.progress);
-  } else if (entry.proxy.status === "failed") {
-    player.unload();
-    showOverlay(`Preview failed: ${entry.proxy.error}`, null, true);
-  } else player.load(entry.fileURL, entry.media || {});
+  showEntry(entry);
   ensureProbe(entry)
     .then((media) => {
       if (entries[current] === entry) {
@@ -292,6 +307,41 @@ function selectVideo(index) {
   updateGrabButtons();
   updateTargetLabel();
   scrollActiveIntoView();
+}
+
+/** Puts an entry on screen: original file, preview copy, or the matching progress/error state. */
+function showEntry(entry) {
+  const status = entry.proxy.status;
+  if (status === "ready") return loadInPlayer(entry, pathToFileURL(entry.proxy.path).href);
+  if (status === "building" || status === "queued") {
+    player.unload();
+    return showProxyProgress(entry);
+  }
+  if (status === "failed") {
+    player.unload();
+    return showOverlay("Preview failed. The file may be damaged or use an unsupported codec.", null, true);
+  }
+  if (entry.media && !canPlayNatively(entry.media, entry.ext)) {
+    player.unload();
+    return requestProxy(entry, { urgent: true });
+  }
+  loadInPlayer(entry, entry.fileURL);
+}
+
+let loadingTimer = null;
+function loadInPlayer(entry, url) {
+  player.load(url, entry.media || {});
+  clearTimeout(loadingTimer);
+  // Only show "Loading…" if it takes long enough to notice, so quick loads don't flash.
+  loadingTimer = setTimeout(() => {
+    if (entries[current] === entry && !player.isReady() && el.overlay.hidden) showOverlay("Loading video…", null);
+  }, 350);
+}
+
+function showProxyProgress(entry) {
+  if (entries[current] !== entry) return;
+  if (entry.proxy.status === "queued") showOverlay("Waiting to prepare preview… (another video is being prepared)", null);
+  else showOverlay("Preparing preview… (this format can't play directly)", entry.proxy.progress);
 }
 
 function scrollActiveIntoView() {
@@ -309,6 +359,12 @@ function ensureProbe(entry) {
       if (!media.fps || !media.width) throw new Error("No video stream found.");
       entry.media = media;
       entry.probeError = "";
+      // Formats the preview can't play get their copy prepared now, before they're even opened.
+      if (!canPlayNatively(media, entry.ext)) {
+        const isCurrent = entries[current] === entry;
+        if (isCurrent && !player.isReady()) player.unload();
+        requestProxy(entry, { urgent: isCurrent });
+      }
       renderRail();
       return media;
     })
@@ -327,14 +383,48 @@ function ensureProbe(entry) {
 // Preview proxy for formats Chromium can't play
 // ---------------------------------------------------------------------------
 
-async function startProxy(entry) {
-  if (entry.proxy.status === "building" || entry.proxy.status === "ready") return;
-  if (!binsChecked) {
-    showOverlay("Preparing preview…", null);
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    if (!binsChecked) return startProxy(entry);
+/** @type {Entry[]} */
+const proxyQueue = [];
+let proxyBusy = false;
+
+/** Queues a preview copy; one is built at a time, the open video first. */
+function requestProxy(entry, { urgent = false } = {}) {
+  const status = entry.proxy.status;
+  if (status === "ready" || status === "building") {
+    showProxyProgress(entry);
+    return;
   }
+  const queued = proxyQueue.indexOf(entry);
+  if (queued >= 0) proxyQueue.splice(queued, 1);
+  if (urgent) proxyQueue.unshift(entry);
+  else proxyQueue.push(entry);
+  entry.proxy = { status: "queued", progress: 0, path: "", error: "" };
+  showProxyProgress(entry);
+  renderRail();
+  pumpProxies();
+}
+
+async function pumpProxies() {
+  if (proxyBusy) return;
+  const next = proxyQueue.shift();
+  if (!next) return;
+  proxyBusy = true;
+  try {
+    await buildProxy(next);
+  } finally {
+    proxyBusy = false;
+    pumpProxies();
+  }
+}
+
+async function buildProxy(entry) {
+  if (!entries.includes(entry)) {
+    entry.proxy.status = "none";
+    return;
+  }
+  while (!binsChecked) await new Promise((resolve) => setTimeout(resolve, 300));
   if (!bins.ffmpeg.ok) {
+    entry.proxy.status = "none";
     if (entries[current] === entry) showOverlay("This format needs ffmpeg to preview. Set it up in Settings.", null, true);
     return;
   }
@@ -342,7 +432,10 @@ async function startProxy(entry) {
   const done = () => {
     entry.proxy = { status: "ready", progress: 1, path: out, error: "" };
     renderRail();
-    if (entries[current] === entry) player.load(pathToFileURL(out).href, entry.media || {});
+    if (entries[current] === entry) {
+      hideOverlay();
+      loadInPlayer(entry, pathToFileURL(out).href);
+    }
   };
   try {
     if (fs.statSync(out).size > 0) return done();
@@ -350,7 +443,7 @@ async function startProxy(entry) {
     /* not cached yet */
   }
   entry.proxy = { status: "building", progress: 0, path: "", error: "" };
-  if (entries[current] === entry) showOverlay("Preparing preview… (this format can't play directly)", 0);
+  showProxyProgress(entry);
   renderRail();
   try {
     const media = await ensureProbe(entry).catch(() => null);
@@ -362,7 +455,7 @@ async function startProxy(entry) {
       timeout: 60 * 60 * 1000,
       onProgress: (f) => {
         entry.proxy.progress = f;
-        if (entries[current] === entry) showOverlay("Preparing preview… (this format can't play directly)", f);
+        showProxyProgress(entry);
         if (Date.now() - lastRail > 1000) {
           lastRail = Date.now();
           renderRail();
@@ -405,8 +498,6 @@ function updateGrabButtons() {
   el.grabFrameBtn.disabled = !ok;
   el.grabClipBtn.disabled = !ok;
   el.grabClipLen.textContent = formatSeconds(settings.clipDuration);
-  el.grabClipSpeed.hidden = settings.clipSpeed === 1;
-  el.grabClipSpeed.textContent = `${settings.clipSpeed}×`;
 }
 
 function flash() {
@@ -434,13 +525,12 @@ async function grab(kind) {
   const snapshot = normalizeSettings(settings);
   const job = queue.add({
     kind,
-    dedupeKey: `${entry.id}:${kind}:${frameIndex(start, media.fps)}:${range.duration}:${kind === "clip" ? snapshot.clipSpeed : 1}`,
+    dedupeKey: `${entry.id}:${kind}:${frameIndex(start, media.fps)}:${range.duration}`,
     spec: {
       kind,
       source: { id: entry.id, name: entry.name, filePath: entry.filePath, ext: entry.ext, folders: entry.item.folders || [] },
       start: range.start,
       duration: range.duration,
-      speed: kind === "clip" ? snapshot.clipSpeed : 1,
       media: { fps: media.fps, height: media.height, color: media.color, duration: media.duration },
       settings: snapshot,
       n: nextCounter(localStorage, entry.id),
@@ -449,7 +539,7 @@ async function grab(kind) {
       encoder: bins.encoder,
       entryId: entry.id,
       thumb: entry.thumb,
-      label: buildName({ pattern: snapshot.pattern, video: entry.name, sec: range.start, fps: media.fps, kind, duration: range.duration, speed: kind === "clip" ? snapshot.clipSpeed : 1, n: 1 }),
+      label: buildName({ pattern: snapshot.pattern, video: entry.name, sec: range.start, fps: media.fps, kind, duration: range.duration, n: 1 }),
     },
   });
   if (!entry.marks.some((m) => m.jobId === job.id)) {
@@ -735,12 +825,12 @@ function renderChips() {
   if (!preset && document.activeElement !== el.customDuration) el.customDuration.value = String(d);
   if (preset && document.activeElement !== el.customDuration) el.customDuration.value = "";
   document.querySelectorAll(".chip[data-speed]").forEach((chip) => {
-    const on = Number(/** @type {HTMLElement} */ (chip).dataset.speed) === settings.clipSpeed;
+    const on = Number(/** @type {HTMLElement} */ (chip).dataset.speed) === settings.playbackSpeed;
     chip.classList.toggle("active", on);
     chip.setAttribute("aria-checked", String(on));
   });
   player.setClipDuration(d);
-  player.setPlaybackRate(settings.clipSpeed);
+  player.setPlaybackRate(settings.playbackSpeed);
   renderMute();
   updateGrabButtons();
 }
@@ -763,7 +853,7 @@ function updateSetting(patch) {
 const toggleMute = () => updateSetting({ muted: !settings.muted });
 el.muteBtn.addEventListener("click", toggleMute);
 document.querySelectorAll(".chip[data-speed]").forEach((chip) =>
-  chip.addEventListener("click", () => updateSetting({ clipSpeed: Number(/** @type {HTMLElement} */ (chip).dataset.speed) }))
+  chip.addEventListener("click", () => updateSetting({ playbackSpeed: Number(/** @type {HTMLElement} */ (chip).dataset.speed) }))
 );
 
 function setDuration(sec) {
@@ -812,8 +902,8 @@ function renderNamePreview() {
   const video = entry ? entry.name : "My Video";
   const fps = entry && entry.media ? entry.media.fps : 25;
   el.previewFrame.textContent = `${buildName({ pattern: el.patternInput.value, video, sec: 83.48, fps, kind: "frame", n: 1 })}.${settings.frameFormat}`;
-  const clipExt = settings.clipMode === "fast" && settings.clipSpeed === 1 && entry ? entry.ext : "mp4";
-  el.previewClip.textContent = `${buildName({ pattern: el.patternInput.value, video, sec: 83.48, fps, kind: "clip", duration: settings.clipDuration, speed: settings.clipSpeed, n: 2 })}.${clipExt}`;
+  const clipExt = settings.clipMode === "fast" && entry ? entry.ext : "mp4";
+  el.previewClip.textContent = `${buildName({ pattern: el.patternInput.value, video, sec: 83.48, fps, kind: "clip", duration: settings.clipDuration, n: 2 })}.${clipExt}`;
 }
 
 function readSettingsForm() {
@@ -896,6 +986,10 @@ el.reloadBtn.addEventListener("click", () => loadSelection());
 $("stepBackBtn").addEventListener("click", () => player.stepFrames(-1));
 $("stepFwdBtn").addEventListener("click", () => player.stepFrames(1));
 
+// Editor-style shuttle: L forward, J reverse (press again for faster), K stop.
+// While K is held, J / L step one frame, as in most editors.
+let kHeld = false;
+
 /** @param {KeyboardEvent} e */
 function onKey(e) {
   const target = /** @type {HTMLElement} */ (e.target);
@@ -907,6 +1001,12 @@ function onKey(e) {
     f: () => grab("frame"),
     c: () => grab("clip"),
     m: () => toggleMute(),
+    j: () => (kHeld ? player.stepFrames(-1) : player.shuttle(-1)),
+    k: () => {
+      kHeld = true;
+      player.stop();
+    },
+    l: () => (kHeld ? player.stepFrames(1) : player.shuttle(1)),
     1: () => setDuration(2),
     2: () => setDuration(4),
     3: () => setDuration(6),
@@ -922,6 +1022,10 @@ function onKey(e) {
   if (!e.repeat || key.startsWith("arrow")) run();
 }
 document.addEventListener("keydown", onKey);
+document.addEventListener("keyup", (e) => {
+  if (e.key.toLowerCase() === "k") kHeld = false;
+});
+window.addEventListener("blur", () => (kHeld = false));
 
 // ---------------------------------------------------------------------------
 // Closing while jobs run

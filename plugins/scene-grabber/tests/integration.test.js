@@ -69,22 +69,12 @@ test("clip near the end is clamped", opts, async () => {
   assert.ok(!info.hasAudio);
 });
 
-test("3x clip of 6 s source lasts 2 s and keeps audio", opts, async () => {
-  const out = path.join(tmp, "fast3x.mp4");
-  const progress = [];
-  await runFfmpeg(bins.ffmpeg.path, clipArgs({ src, out, start: 2, duration: 6, fps: 25, encoder: bins.encoder, speed: 3 }), { expectedDuration: 2, onProgress: (f) => progress.push(f), timeout: 60000 }).promise;
+test("a 6 s clip is 6 s long at normal speed, whatever the preview speed", opts, async () => {
+  const out = path.join(tmp, "normal6.mp4");
+  await runFfmpeg(bins.ffmpeg.path, clipArgs({ src, out, start: 2, duration: 6, fps: 25, encoder: bins.encoder, speed: 3 }), { timeout: 60000 }).promise;
   const info = await probeFile(bins.ffprobe.path, out);
-  assert.ok(Math.abs(info.duration - 2) < 0.1, `duration ${info.duration}`);
-  assert.ok(info.hasAudio);
+  assert.ok(Math.abs(info.duration - 6) < 0.1, `duration ${info.duration}`);
   assert.equal(info.fps, 25);
-  assert.equal(progress.at(-1), 1);
-});
-
-test("1.5x clip of 3 s source lasts 2 s", opts, async () => {
-  const out = path.join(tmp, "fast15.mp4");
-  await runFfmpeg(bins.ffmpeg.path, clipArgs({ src, out, start: 1, duration: 3, fps: 25, encoder: bins.encoder, speed: 1.5 }), { timeout: 60000 }).promise;
-  const info = await probeFile(bins.ffprobe.path, out);
-  assert.ok(Math.abs(info.duration - 2) < 0.1, `duration ${info.duration}`);
 });
 
 test("fast clip stream-copies", opts, async () => {

@@ -104,48 +104,26 @@ function frameArgs({ src, out, start, fps, format = "png" }) {
   ];
 }
 
-const SPEEDS = [1, 1.5, 3];
-
-/** Stream copy can't retime, so any speed other than 1× forces a re-encode. */
-function effectiveClipMode(mode, speed = 1) {
-  return mode === "fast" && speed === 1 ? "fast" : "accurate";
-}
-
-/** atempo is only guaranteed for 0.5–2.0 on older ffmpeg, so chain it: 3× → 2 × 1.5. */
-function atempoChain(speed) {
-  const steps = [];
-  let rest = speed;
-  while (rest > 2) {
-    steps.push(2);
-    rest /= 2;
-  }
-  steps.push(rest);
-  return steps.map((s) => `atempo=${Number(s.toFixed(4))}`).join(",");
-}
-
 /** File extension for a clip: MP4 when re-encoding, the source container when stream-copying. */
-function clipExtension(mode, sourceExt, speed = 1) {
-  if (effectiveClipMode(mode, speed) !== "fast") return "mp4";
+function clipExtension(mode, sourceExt) {
+  if (mode !== "fast") return "mp4";
   const ext = String(sourceExt || "").toLowerCase();
   return COPY_SAFE_EXTENSIONS.has(ext) ? ext : "mov";
 }
 
 /**
- * `duration` is the span of source video captured; at `speed` > 1 the output is duration / speed long.
+ * Clips are always extracted at normal (1×) speed; preview speed never affects them.
  * @param {{src: string, out: string, start: number, duration: number, fps: number,
- *   mode?: "accurate"|"fast", encoder?: string, audio?: boolean, height?: number, color?: object, speed?: number}} o
+ *   mode?: "accurate"|"fast", encoder?: string, audio?: boolean, height?: number, color?: object}} o
  */
-function clipArgs({ src, out, start, duration, fps, mode = "accurate", encoder = "libx264", audio = true, height, color, speed = 1 }) {
-  const rate = SPEEDS.includes(speed) ? speed : 1;
+function clipArgs({ src, out, start, duration, fps, mode = "accurate", encoder = "libx264", audio = true, height, color }) {
   const audioMap = audio ? ["-map", "0:a:0?"] : [];
-  const head = [...COMMON, "-ss", ts(seekPoint(start, fps)), "-i", src, "-t", ts(duration / rate), "-map", "0:v:0", ...audioMap];
-  const retime = rate === 1 ? [] : ["-vf", `setpts=PTS/${rate}`, ...(audio ? ["-af", atempoChain(rate)] : [])];
-  if (effectiveClipMode(mode, rate) === "fast") {
+  const head = [...COMMON, "-ss", ts(seekPoint(start, fps)), "-i", src, "-t", ts(duration), "-map", "0:v:0", ...audioMap];
+  if (mode === "fast") {
     return [...head, "-c", "copy", ...(audio ? [] : ["-an"]), "-avoid_negative_ts", "make_zero", ...PROGRESS, out];
   }
   return [
     ...head,
-    ...retime,
     ...encoderArgs(encoder, { height }),
     "-pix_fmt", "yuv420p",
     ...colorArgs(color),
@@ -183,9 +161,6 @@ module.exports = {
   encoderArgs,
   colorArgs,
   frameArgs,
-  SPEEDS,
-  effectiveClipMode,
-  atempoChain,
   clipExtension,
   clipArgs,
   proxyArgs,
