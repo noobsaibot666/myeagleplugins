@@ -7,6 +7,7 @@ Local dev environment for building [Eagle](https://eagle.cool) plugins. Docs: ht
 - [Pinterest Search Importer](plugins/pinterest-search-importer/README.md) searches by keyword or by image with **Similar** on each image thumbnail.
 - [Are.na Search Importer](plugins/arena-search-importer/README.md) searches image blocks and curated channels.
 - [Frame Set Search Importer](plugins/frameset-search-importer/README.md) searches widescreen stills for one-click Eagle imports.
+- [Genery Search Importer](plugins/genery-search-importer/README.md) browses Genery and its Visual Techniques Library, and saves stills, clips and GIFs with your own Genery account.
 - [Vimeo Downloader](plugins/vimeo-downloader/README.md) downloads Vimeo videos with yt-dlp and ffmpeg and imports them into Eagle.
 - [Scene Grabber](plugins/scene-grabber/README.md) grabs frames and 2/4/6 s clips from selected Eagle videos while they play, using ffmpeg in the background.
 

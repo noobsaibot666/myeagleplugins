@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Genery Search Importer</title>
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="toolbar">
+        <button id="techniquesButton" class="toolbar-button" type="button" aria-expanded="true" aria-controls="techniquesPanel">Techniques</button>
+        <div class="nav-buttons">
+          <button id="backButton" class="toolbar-button icon" type="button" aria-label="Back" title="Back" disabled>←</button>
+          <button id="forwardButton" class="toolbar-button icon" type="button" aria-label="Forward" title="Forward" disabled>→</button>
+          <button id="reloadButton" class="toolbar-button icon" type="button" aria-label="Reload" title="Reload">↻</button>
+        </div>
+        <form id="searchForm" class="search-form">
+          <input id="searchInput" type="search" placeholder="Search Genery" aria-label="Search Genery" autocomplete="off" />
+          <button id="searchButton" class="primary-button" type="submit" disabled>Search</button>
+        </form>
+        <button id="galleryButton" class="toolbar-button" type="button">Gallery</button>
+        <span id="targetLabel" class="target-label">Saving to: Library</span>
+        <button id="settingsButton" class="toolbar-button" type="button" aria-expanded="false" aria-controls="settingsPanel">Settings</button>
+      </header>
+      <section id="settingsPanel" class="settings-panel" aria-label="Import settings" hidden>
+        <label><input id="addGeneryTag" type="checkbox" /> Add Genery tag</label>
+        <label><input id="addTechniqueTags" type="checkbox" /> Add technique tags</label>
+        <label><input id="addSearchTag" type="checkbox" /> Add search-term tag</label>
+        <button id="resetSettingsButton" class="toolbar-button" type="button">Reset</button>
+      </section>
+      <div class="workspace">
+        <aside id="techniquesPanel" class="techniques" aria-label="Visual Techniques Library">
+          <h1>Visual Techniques Library</h1>
+          <input id="techniqueFilter" type="search" placeholder="Filter techniques" aria-label="Filter techniques" autocomplete="off" />
+          <div id="techniqueGroups" class="technique-groups" role="group" aria-label="Technique group"></div>
+          <div id="techniqueList" class="technique-list"></div>
+          <button id="allTechniquesButton" class="toolbar-button" type="button">Frames across every technique</button>
+        </aside>
+        <div class="view">
+          <webview id="generyView" webpreferences="contextIsolation=yes,nodeIntegration=no,sandbox=yes"></webview>
+          <div id="viewMessage" class="view-message" role="status"><p id="viewMessageText">Opening Genery…</p><button id="retryButton" class="primary-button" type="button" hidden>Retry</button></div>
+          <div id="loadingBar" class="loading-bar" hidden></div>
+        </div>
+      </div>
+      <footer class="action-bar">
+        <button id="selectButton" class="toolbar-button" type="button" aria-pressed="false" disabled>Select</button>
+        <span id="selectionCount" class="muted">Hover a shot and press ↓, or select several.</span>
+        <button id="clearButton" class="toolbar-button" type="button" hidden>Clear</button>
+        <span id="status" class="status" role="status" aria-live="polite"></span>
+        <span id="counts" class="muted">Saved 0 · Failed 0</span>
+        <label class="format">Save as
+          <select id="formatSelect">
+            <option value="image">Image</option>
+            <option value="image-hd">Image HD (Pro)</option>
+            <option value="video">Video clip (Pro)</option>
+            <option value="gif">GIF (Pro)</option>
+          </select>
+        </label>
+        <button id="saveButton" class="primary-button" type="button" disabled>Save selected</button>
+        <button id="cancelButton" class="toolbar-button" type="button" hidden>Cancel</button>
+      </footer>
+    </main>
+    <script src="js/plugin.js"></script>
+  </body>
+</html>

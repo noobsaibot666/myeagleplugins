@@ -1,0 +1,10 @@
+{
+  "name": "eagle-genery-search-importer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browse Genery and its Visual Techniques Library in Eagle and save stills, clips and GIFs.",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {}
+}
