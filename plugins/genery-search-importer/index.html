@@ -9,57 +9,47 @@
   <body>
     <main class="app-shell">
       <header class="toolbar">
-        <button id="techniquesButton" class="toolbar-button" type="button" aria-expanded="true" aria-controls="techniquesPanel">Techniques</button>
-        <div class="nav-buttons">
-          <button id="backButton" class="toolbar-button icon" type="button" aria-label="Back" title="Back" disabled>←</button>
-          <button id="forwardButton" class="toolbar-button icon" type="button" aria-label="Forward" title="Forward" disabled>→</button>
-          <button id="reloadButton" class="toolbar-button icon" type="button" aria-label="Reload" title="Reload">↻</button>
+        <div class="tabs" role="group" aria-label="Section">
+          <button id="galleryButton" type="button" aria-pressed="true">Shots</button>
+          <button id="techniquesButton" type="button" aria-pressed="false">Techniques</button>
         </div>
-        <form id="searchForm" class="search-form">
-          <input id="searchInput" type="search" placeholder="Search Genery" aria-label="Search Genery" autocomplete="off" />
-          <button id="searchButton" class="primary-button" type="submit" disabled>Search</button>
-        </form>
-        <button id="galleryButton" class="toolbar-button" type="button">Gallery</button>
-        <span id="targetLabel" class="target-label">Saving to: Library</span>
-        <button id="settingsButton" class="toolbar-button" type="button" aria-expanded="false" aria-controls="settingsPanel">Settings</button>
+        <form id="searchForm"><input id="searchInput" type="search" placeholder="Search shots" aria-label="Search shots" autocomplete="off" disabled /></form>
+        <span id="progressText" class="progress-text" role="status" hidden></span>
+        <button id="cancelButton" type="button" hidden>Cancel</button>
+        <span id="targetLabel" class="target">Library</span>
+        <select id="formatSelect" aria-label="Save as">
+          <option value="image" data-noun="images">Image</option>
+          <option value="image-hd" data-noun="HD images">Image HD · Pro</option>
+          <option value="video" data-noun="clips">Clip · Pro</option>
+          <option value="gif" data-noun="GIFs">GIF · Pro</option>
+        </select>
+        <span id="signedIn" class="signed-in" role="status" title="Signed in to Genery" hidden>Signed in</span>
+        <button id="loginButton" class="primary" type="button" hidden>Log in</button>
+        <button id="settingsButton" class="icon" type="button" aria-label="Options" title="Options" aria-expanded="false" aria-controls="settingsPanel">⋯</button>
+        <section id="settingsPanel" class="menu" aria-label="Options" hidden>
+          <label><input id="addGeneryTag" type="checkbox" /> Tag with Genery</label>
+          <label><input id="addTechniqueTags" type="checkbox" /> Tag with technique</label>
+          <label><input id="addSearchTag" type="checkbox" /> Tag with search term</label>
+          <button id="reloadButton" type="button">Reload</button>
+          <button id="logoutButton" type="button" hidden>Log out of Genery</button>
+        </section>
+        <div id="progressBar" class="progress" role="progressbar" aria-label="Saving" aria-valuemin="0" aria-valuemax="100" hidden><span id="progressFill"></span></div>
       </header>
-      <section id="settingsPanel" class="settings-panel" aria-label="Import settings" hidden>
-        <label><input id="addGeneryTag" type="checkbox" /> Add Genery tag</label>
-        <label><input id="addTechniqueTags" type="checkbox" /> Add technique tags</label>
-        <label><input id="addSearchTag" type="checkbox" /> Add search-term tag</label>
-        <button id="resetSettingsButton" class="toolbar-button" type="button">Reset</button>
-      </section>
       <div class="workspace">
-        <aside id="techniquesPanel" class="techniques" aria-label="Visual Techniques Library">
-          <h1>Visual Techniques Library</h1>
-          <input id="techniqueFilter" type="search" placeholder="Filter techniques" aria-label="Filter techniques" autocomplete="off" />
-          <div id="techniqueGroups" class="technique-groups" role="group" aria-label="Technique group"></div>
+        <aside id="techniquesPanel" class="techniques" aria-label="Visual Techniques Library" hidden>
+          <select id="techniqueGroup" aria-label="Technique group"></select>
+          <input id="techniqueFilter" type="search" placeholder="Filter" aria-label="Filter techniques" autocomplete="off" />
           <div id="techniqueList" class="technique-list"></div>
-          <button id="allTechniquesButton" class="toolbar-button" type="button">Frames across every technique</button>
         </aside>
         <div class="view">
           <webview id="generyView" webpreferences="contextIsolation=yes,nodeIntegration=no,sandbox=yes"></webview>
-          <div id="viewMessage" class="view-message" role="status"><p id="viewMessageText">Opening Genery…</p><button id="retryButton" class="primary-button" type="button" hidden>Retry</button></div>
-          <div id="loadingBar" class="loading-bar" hidden></div>
+          <div id="viewMessage" class="cover" role="status"><p id="viewMessageText">Loading…</p><button id="retryButton" class="primary" type="button" hidden>Retry</button></div>
+          <div class="overlay">
+            <div id="toast" class="float" hidden><span id="status" role="status" aria-live="polite"></span><button id="toastLogin" class="primary" type="button" hidden>Log in</button><button id="toastClose" class="icon" type="button" aria-label="Dismiss">×</button></div>
+            <div id="selectionBar" class="float" hidden><span id="selectionCount"></span><button id="clearButton" type="button">Clear</button><button id="saveButton" class="primary" type="button">Save</button></div>
+          </div>
         </div>
       </div>
-      <footer class="action-bar">
-        <button id="selectButton" class="toolbar-button" type="button" aria-pressed="false" disabled>Select</button>
-        <span id="selectionCount" class="muted">Hover a shot and press ↓, or select several.</span>
-        <button id="clearButton" class="toolbar-button" type="button" hidden>Clear</button>
-        <span id="status" class="status" role="status" aria-live="polite"></span>
-        <span id="counts" class="muted">Saved 0 · Failed 0</span>
-        <label class="format">Save as
-          <select id="formatSelect">
-            <option value="image">Image</option>
-            <option value="image-hd">Image HD (Pro)</option>
-            <option value="video">Video clip (Pro)</option>
-            <option value="gif">GIF (Pro)</option>
-          </select>
-        </label>
-        <button id="saveButton" class="primary-button" type="button" disabled>Save selected</button>
-        <button id="cancelButton" class="toolbar-button" type="button" hidden>Cancel</button>
-      </footer>
     </main>
     <script src="js/plugin.js"></script>
   </body>

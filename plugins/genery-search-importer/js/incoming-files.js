@@ -4,6 +4,22 @@
 const MAX_FILE_BYTES = 500 * 1024 * 1024;
 const { normalizeMeta, parseFileName } = require("./genery-bridge");
 
+/** File names can be wrong, so look at how the file really starts. @param {Buffer} bytes */
+function contentProblem(bytes, extension) {
+  const starts = (text, offset = 0) => bytes.toString("latin1", offset, offset + text.length) === text;
+  if (starts("#EXTM3U")) return "Genery sent a streaming list instead of the video. Try again in a moment.";
+  const matches = {
+    mp4: () => starts("ftyp", 4),
+    mov: () => ["ftyp", "moov", "mdat", "wide", "free"].some((box) => starts(box, 4)),
+    webm: () => starts("\x1a\x45\xdf\xa3"),
+    gif: () => starts("GIF8"),
+    // Genery may serve another picture format under a .jpg name; Eagle reads those.
+    image: () => starts("\xff\xd8") || starts("\x89PNG") || starts("RIFF") || starts("ftyp", 4),
+  };
+  const check = matches[extension] || matches.image;
+  return check() ? "" : "Genery sent a damaged file. Try again in a moment.";
+}
+
 /**
  * Reassembles files that the Genery page hands over in chunks.
  * @param {{onFile: (file: any) => void, onError: (failure: {id: string, message: string}) => void, maxBytes?: number}} options
@@ -41,7 +57,10 @@ function createIncomingFiles({ onFile, onError, maxBytes = MAX_FILE_BYTES }) {
       if (entry.received !== entry.size) return fail(id, "The download arrived incomplete.");
       open.delete(id);
       const { name, extension, size, kind, meta, chunks } = entry;
-      onFile({ id, name, extension, size, kind, meta, bytes: Buffer.concat(chunks) });
+      const bytes = Buffer.concat(chunks);
+      const problem = contentProblem(bytes, extension);
+      if (problem) return fail(id, problem);
+      onFile({ id, name, extension, size, kind, meta, bytes });
     }
   }
 

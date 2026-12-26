@@ -15,18 +15,27 @@ const { DEFAULT_SETTINGS, normalizeSettings, loadSettings, saveSettings } = requ
 const byId = (id) => /** @type {any} */ (document.getElementById(id));
 const view = byId("generyView");
 const searchInput = byId("searchInput");
-const statusLabel = byId("status");
 const tagControls = ["addGeneryTag", "addTechniqueTags", "addSearchTag"];
+/** Fits about twice as many shots as the site does at the same window size. */
+const ZOOM = 0.7;
 
 let settings = { ...DEFAULT_SETTINGS };
 try { settings = loadSettings(localStorage); } catch (_error) { /* session defaults */ }
-let group = "all";
 let place = describeLocation("");
 /** @type {string[]} */
 let selection = [];
-let selecting = false;
 let viewReady = false;
-const totals = { saved: 0, failed: 0 };
+/** Null until Genery has said whether someone is signed in. @type {boolean|null} */
+let signedIn = null;
+/** Set while Genery is logging out, so its answer can be reported. */
+let logoutTimer = 0;
+/** The running batch, and how far Genery is with the current file (null when it does not say). */
+let batchProgress = { done: 0, failed: 0, total: 0 };
+/** @type {number|null} */
+let filePercent = null;
+let toastTimer = 0;
+let coverTimer = 0;
+let lastProblem = { message: "", code: "" };
 /** Folders captured when a download was started from Genery's own menu. */
 const intentFolders = new Map();
 /** Batch saves waiting for their file to reach Eagle, by transfer id. */
@@ -36,10 +45,14 @@ const settled = new Map();
 /** @type {any} */
 let activeJob = null;
 
-function setStatus(message, error = false) {
-  statusLabel.textContent = message;
-  statusLabel.title = message;
-  statusLabel.classList.toggle("error", error);
+/** Good news fades out; a problem stays until the next message or a click. */
+function setStatus(message, error = false, offerLogin = false) {
+  window.clearTimeout(toastTimer);
+  byId("status").textContent = message;
+  byId("toast").hidden = !message;
+  byId("toast").classList.toggle("error", error);
+  byId("toastLogin").hidden = !offerLogin;
+  if (message && !error) toastTimer = window.setTimeout(() => setStatus(""), 3500);
 }
 
 async function runInPage(script) {
@@ -50,16 +63,7 @@ const tellPage = (script) => { runInPage(script).catch(() => { /* the page is na
 
 // --- Rendering ---------------------------------------------------------------
 function renderTechniques() {
-  byId("techniqueGroups").replaceChildren(...GROUPS.map(({ id, label }) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = `${label} ${listTechniques(id).length}`;
-    button.setAttribute("aria-pressed", String(id === group));
-    button.addEventListener("click", () => { group = id; renderTechniques(); });
-    return button;
-  }));
-  const techniques = listTechniques(group, byId("techniqueFilter").value);
-  const items = techniques.map(({ slug, name }) => {
+  const items = listTechniques(byId("techniqueGroup").value, byId("techniqueFilter").value).map(({ slug, name }) => {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = name;
@@ -80,17 +84,38 @@ function markTechnique() {
   }
 }
 
+function renderSection() {
+  byId("techniquesPanel").hidden = !place.onTechniques;
+  byId("techniquesButton").setAttribute("aria-pressed", String(place.onTechniques));
+  byId("galleryButton").setAttribute("aria-pressed", String(!place.onTechniques));
+}
+
 function renderActions() {
   const running = batch.isRunning();
-  byId("selectButton").disabled = !viewReady;
-  byId("selectButton").setAttribute("aria-pressed", String(selecting));
-  byId("clearButton").hidden = !selection.length;
-  byId("selectionCount").textContent = selection.length
-    ? `${selection.length} selected`
-    : selecting ? "Click shots to select them." : "Hover a shot and press ↓, or select several.";
-  byId("saveButton").disabled = !selection.length || running;
+  byId("selectionBar").hidden = !selection.length || running;
+  byId("selectionCount").textContent = `${selection.length} selected`;
+  byId("saveButton").textContent = `Save ${byId("formatSelect").selectedOptions[0].dataset.noun}`;
   byId("cancelButton").hidden = !running;
-  byId("counts").textContent = `Saved ${totals.saved} · Failed ${totals.failed}`;
+  renderProgress();
+  byId("loginButton").hidden = signedIn !== false;
+  byId("signedIn").hidden = signedIn !== true;
+  byId("logoutButton").hidden = signedIn !== true;
+}
+
+/** Progress lives in the top bar, so it never covers a shot. */
+function renderProgress() {
+  const running = batch.isRunning();
+  const active = running || filePercent !== null;
+  for (const id of ["progressBar", "progressText"]) byId(id).hidden = !active;
+  byId("targetLabel").hidden = active;
+  if (!active) { byId("progressFill").style.width = "0"; return; }
+  const { done, failed, total } = batchProgress;
+  const file = (filePercent || 0) / 100;
+  const overall = Math.round((running && total ? (done + failed + file) / total : file) * 100);
+  byId("progressFill").style.width = `${Math.max(overall, 3)}%`;
+  byId("progressBar").setAttribute("aria-valuenow", String(overall));
+  const count = running && total > 1 ? ` ${Math.min(done + failed + 1, total)} of ${total}` : "";
+  byId("progressText").textContent = `Saving${count}${filePercent === null ? "…" : ` · ${filePercent}%`}`;
 }
 
 function renderSettings() {
@@ -100,12 +125,13 @@ function renderSettings() {
 
 async function refreshTarget() {
   const target = await getTargetFolders(eagle);
-  byId("targetLabel").textContent = `Saving to: ${target.label}`;
-  byId("targetLabel").title = target.label;
+  byId("targetLabel").textContent = target.label;
+  byId("targetLabel").title = `Saves go to: ${target.label}`;
   return target;
 }
 
-function showMessage(text, retry = false) {
+function showCover(text, retry = false) {
+  window.clearTimeout(coverTimer);
   byId("viewMessage").hidden = !text;
   byId("viewMessageText").textContent = text;
   byId("retryButton").hidden = !retry;
@@ -119,29 +145,86 @@ function navigate(url) {
 
 function locationChanged() {
   const next = describeLocation(view.getURL());
-  if (next.pageKey !== place.pageKey && selection.length) tellPage(guest.getSelectionScript([]));
-  if (next.pageKey !== place.pageKey) selection = [];
+  if (next.pageKey !== place.pageKey) {
+    if (selection.length) tellPage(guest.getSelectionScript([]));
+    selection = [];
+    if (!batch.isRunning()) setStatus("");
+    searchInput.value = next.searchTerm;
+  }
   place = next;
-  if (place.searchTerm) searchInput.value = place.searchTerm;
-  byId("backButton").disabled = !view.canGoBack();
-  byId("forwardButton").disabled = !view.canGoForward();
+  tellPage(guest.getLocationScript());
+  renderSection();
   markTechnique();
   renderActions();
 }
 
-async function search(query) {
-  if (!viewReady || !query) return;
-  // On a technique or title page Genery's box only searches inside that page.
-  if (!/^\/(gallery|search)?$/.test(new URL(view.getURL()).pathname) || !place.onGenery) await navigate(`${ORIGIN}/gallery`);
+const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+let searchRun = 0;
+
+/** Types into Genery's own box and submits it; false when the page did not react. */
+async function submitSearch(query) {
   view.focus();
-  const found = await runInPage(guest.getInstallScript()).then(() => runInPage(guest.getFocusSearchScript())).catch(() => false);
-  if (!found) { setStatus("Genery's search box did not load. Reload and try again.", true); return; }
+  if (!await runInPage(guest.getFocusSearchScript())) return false;
   await view.insertText(query);
   // Give the page a moment to take over the text before submitting it.
-  await new Promise((resolve) => window.setTimeout(resolve, 300));
+  await pause(300);
   view.sendInputEvent({ type: "keyDown", keyCode: "Return" });
   view.sendInputEvent({ type: "char", keyCode: "\r" });
   view.sendInputEvent({ type: "keyUp", keyCode: "Return" });
+  for (let waited = 0; waited < 4000; waited += 200) {
+    await pause(200);
+    if (describeLocation(view.getURL()).searchTerm.toLowerCase() === query.toLowerCase()) return true;
+    // Genery answers with its sign-up dialog once a guest's free searches are used.
+    if (await runInPage("!!document.querySelector('[role=dialog]')")) return true;
+  }
+  return false;
+}
+
+async function search(query) {
+  if (!viewReady || !query) return;
+  const run = ++searchRun;
+  setStatus("");
+  // On a technique page Genery's box only searches inside that page.
+  if (!place.onGenery || !/^\/(gallery|search)?$/.test(new URL(view.getURL()).pathname)) await navigate(`${ORIGIN}/gallery`);
+  searchInput.value = query;
+  for (let attempt = 0; attempt < 2 && run === searchRun; attempt += 1) {
+    const done = await runInPage(guest.getInstallScript()).then(() => submitSearch(query)).catch(() => false);
+    if (done) return;
+  }
+  if (run === searchRun) setStatus("Search did not load. Reload from the ⋯ menu and try again.", true);
+}
+
+async function login() {
+  setStatus("");
+  if (!isGeneryUrl(view.getURL())) await navigate(`${ORIGIN}/gallery`);
+  const opened = await runInPage(guest.getInstallScript()).then(() => runInPage(guest.getLoginScript())).catch(() => false);
+  if (!opened) setStatus("Genery's login did not open. Reload from the ⋯ menu and try again.", true);
+}
+
+function logoutEnded(done) {
+  window.clearTimeout(logoutTimer);
+  logoutTimer = 0;
+  if (!done) { setStatus("Genery did not log you out. Try again.", true); return; }
+  // Genery ends on its start page; go back to the shots.
+  void navigate(`${ORIGIN}/gallery`).then(() => setStatus("You are logged out of Genery"));
+}
+
+async function logout() {
+  toggleSettings(false);
+  if (logoutTimer) return;
+  setStatus("");
+  logoutTimer = window.setTimeout(() => logoutEnded(false), 20000);
+  if (!isGeneryUrl(view.getURL())) await navigate(`${ORIGIN}/gallery`);
+  const started = await runInPage(guest.getInstallScript()).then(() => runInPage(guest.getLogoutScript())).catch(() => true);
+  if (!started && logoutTimer) logoutEnded(false);
+}
+
+/** Google turns some embedded windows away; say what works instead. */
+function checkGoogleSignIn() {
+  const url = new URL(view.getURL());
+  if (url.hostname === "accounts.google.com" && /\/rejected/.test(url.pathname)) {
+    setStatus("Google does not allow sign-in from this window. Log in with email instead; “Forgot password?” sets a password for your account.", true, true);
+  }
 }
 
 // --- Saving --------------------------------------------------------------------
@@ -165,22 +248,17 @@ const incoming = createIncomingFiles({
     if (!fromBatch) intentFolders.delete(file.kind);
     try {
       await importFile(eagle, file, { folderIds: (await folders).ids, settings: fromBatch?.settings || settings });
-      totals.saved += 1;
-      setStatus(`Saved ${file.name} to Eagle.`);
+      if (!fromBatch) setStatus("Saved to Eagle");
       settleTransfer(file.id, { ok: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      totals.failed += 1;
-      setStatus(`${file.name}: ${message}`, true);
+      if (!fromBatch) setStatus(message, true);
       settleTransfer(file.id, { ok: false, code: "failed", message });
     }
-    renderActions();
   },
   onError: ({ id, message }) => {
-    totals.failed += 1;
-    setStatus(message, true);
+    if (!waiting.has(id)) setStatus(message, true);
     settleTransfer(id, { ok: false, code: "failed", message });
-    renderActions();
   },
 });
 
@@ -193,39 +271,39 @@ const batch = createBatchRunner({
     try {
       const saving = runInPage(guest.getSaveScript(job.itemId, job.format)).catch(() => null);
       const result = /** @type {any} */ (await Promise.race([saving, left]))
-        || { ok: false, code: "failed", message: "Genery is not ready. Reload and try again." };
-      if (!result.ok) { totals.failed += 1; return result; }
-      return await waitForTransfer(result.id);
+        || { ok: false, code: "failed", message: "Genery is not ready. Reload from the ⋯ menu and try again." };
+      return result.ok ? await waitForTransfer(result.id) : result;
     } finally {
       activeJob = null;
     }
   },
-  onUpdate: ({ job, state, message, done, failed, total, finished }) => {
+  onUpdate: ({ job, state, message, code, done, failed, total, finished }) => {
+    batchProgress = { done, failed, total };
+    filePercent = null;
     if (finished) {
-      if (total > 1 && !failed) setStatus(`Saved ${done} shots to Eagle.`);
-      else if (total > 1) setStatus(`Saved ${done} of ${total}. ${statusLabel.textContent}`, true);
+      const offerLogin = lastProblem.code === "signin";
+      if (!failed) setStatus(total === 1 ? "Saved to Eagle" : `Saved ${total} shots to Eagle`);
+      else setStatus(total === 1 ? lastProblem.message : (done ? `Saved ${done} of ${total}. ` : "") + lastProblem.message, true, offerLogin);
+      lastProblem = { message: "", code: "" };
     } else {
       tellPage(guest.getStateScript(job.itemId, state));
-      if (state === "saving") setStatus(`Saving ${done + failed + 1} of ${total}…`);
-      // Shots that did not save stay selected, so Save selected retries just those.
+      if (state === "error") lastProblem = { message, code };
+      // Cancelling skips shots without an error of their own.
+      if (state === "idle" && !lastProblem.message) lastProblem = { message, code: "cancelled" };
+      // Shots that did not save stay selected, so saving again retries just those.
       if (state === "saved" && selection.includes(job.itemId)) {
-        tellPage(guest.getSelectionScript(selection.filter((id) => id !== job.itemId)));
+        selection = selection.filter((id) => id !== job.itemId);
+        tellPage(guest.getSelectionScript(selection));
       }
-      if (message) setStatus(message, true);
     }
     renderActions();
   },
 });
 
 function startSave(ids) {
+  setStatus("");
   const folders = refreshTarget();
   batch.add(ids.map((itemId) => ({ itemId, format: settings.format, folders, settings: { ...settings } })));
-  renderActions();
-}
-
-function setSelecting(value) {
-  selecting = value;
-  tellPage(guest.getSelectingScript(value));
   renderActions();
 }
 
@@ -237,80 +315,98 @@ view.addEventListener("ipc-message", (event) => {
     renderActions();
   } else if (type === "quick-save") {
     if (typeof payload?.itemId === "string") startSave([payload.itemId]);
+  } else if (type === "account") {
+    const next = payload?.signedIn === true;
+    if (next && signedIn === false) setStatus("You are signed in to Genery");
+    signedIn = next;
+    // A page only reports again after a change or a reload, so this is the answer to the logout.
+    if (logoutTimer) logoutEnded(!next);
+    renderActions();
+  } else if (type === "progress") {
+    filePercent = Number.isFinite(payload?.percent) ? Math.min(100, Math.max(0, payload.percent)) : null;
+    renderProgress();
   } else if (type === "intent") {
     intentFolders.set(payload?.kind, refreshTarget());
   } else {
-    if (type === "begin") setStatus("Receiving the file from Genery…");
     incoming.receive(type, payload, data);
   }
 });
 
 // --- Page lifecycle --------------------------------------------------------------
+// A page stays covered until it is reduced to its shots, so the website never flashes up.
+view.addEventListener("did-start-navigation", (event) => {
+  if (event.isMainFrame && !event.isInPlace) showCover("Loading…");
+});
 view.addEventListener("dom-ready", async () => {
   viewReady = true;
-  byId("searchButton").disabled = false;
-  showMessage("");
+  searchInput.disabled = false;
+  view.setZoomFactor(isGeneryUrl(view.getURL()) ? ZOOM : 1);
   try {
     await runInPage(guest.getInstallScript());
-    if (selecting) await runInPage(guest.getSelectingScript(true));
   } catch (_error) {
-    setStatus("Saving is unavailable on this page. Reload to try again.", true);
+    setStatus("Saving is unavailable on this page. Reload from the ⋯ menu.", true);
   }
   locationChanged();
+  window.clearTimeout(coverTimer);
+  coverTimer = window.setTimeout(() => showCover(""), 250);
 });
-view.addEventListener("did-navigate", () => { selection = []; incoming.abortAll(); activeJob?.leave(); locationChanged(); });
-view.addEventListener("did-navigate-in-page", (event) => { if (event.isMainFrame) locationChanged(); });
-view.addEventListener("did-start-loading", () => { byId("loadingBar").hidden = false; });
-view.addEventListener("did-stop-loading", () => { byId("loadingBar").hidden = true; });
+view.addEventListener("did-navigate", () => { selection = []; filePercent = null; incoming.abortAll(); activeJob?.leave(); locationChanged(); checkGoogleSignIn(); });
+view.addEventListener("did-navigate-in-page", (event) => { if (event.isMainFrame) { locationChanged(); checkGoogleSignIn(); } });
 view.addEventListener("did-fail-load", (event) => {
   // -3 is an aborted load, for example when another link was clicked first.
-  if (event.isMainFrame && event.errorCode !== -3) showMessage("Genery could not be loaded. Check your connection and try again.", true);
+  if (event.isMainFrame && event.errorCode !== -3) showCover("Genery could not be loaded. Check your connection.", true);
 });
 
 // --- Controls ----------------------------------------------------------------------
 byId("searchForm").addEventListener("submit", (event) => { event.preventDefault(); void search(searchInput.value.trim()); });
 byId("techniqueFilter").addEventListener("input", renderTechniques);
-byId("techniquesButton").addEventListener("click", (event) => {
-  const panel = byId("techniquesPanel");
-  panel.hidden = !panel.hidden;
-  event.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
-});
-byId("allTechniquesButton").addEventListener("click", () => navigate(`${ORIGIN}/effects`));
+byId("techniqueGroup").addEventListener("change", renderTechniques);
+byId("techniquesButton").addEventListener("click", () => navigate(`${ORIGIN}/effects`));
 byId("galleryButton").addEventListener("click", () => navigate(`${ORIGIN}/gallery`));
-byId("backButton").addEventListener("click", () => view.goBack());
-byId("forwardButton").addEventListener("click", () => view.goForward());
-byId("reloadButton").addEventListener("click", () => { if (viewReady) view.reload(); });
-byId("retryButton").addEventListener("click", () => { showMessage("Opening Genery…"); if (viewReady) view.reload(); else void navigate(`${ORIGIN}/gallery`); });
-byId("selectButton").addEventListener("click", () => setSelecting(!selecting));
+byId("loginButton").addEventListener("click", login);
+byId("toastLogin").addEventListener("click", login);
+byId("toastClose").addEventListener("click", () => setStatus(""));
+byId("retryButton").addEventListener("click", () => { showCover("Loading…"); void navigate(`${ORIGIN}/gallery`); });
 byId("clearButton").addEventListener("click", () => tellPage(guest.getSelectionScript([])));
 byId("saveButton").addEventListener("click", () => startSave([...selection]));
 byId("cancelButton").addEventListener("click", () => { batch.cancel(); tellPage(guest.getCancelScript()); });
-byId("settingsButton").addEventListener("click", (event) => {
-  const panel = byId("settingsPanel");
-  panel.hidden = !panel.hidden;
-  event.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
+
+function toggleSettings(open) {
+  byId("settingsPanel").hidden = !open;
+  byId("settingsButton").setAttribute("aria-expanded", String(open));
+}
+byId("settingsButton").addEventListener("click", () => toggleSettings(byId("settingsPanel").hidden));
+byId("logoutButton").addEventListener("click", logout);
+byId("reloadButton").addEventListener("click", () => { toggleSettings(false); if (viewReady) view.reload(); });
+view.addEventListener("focus", () => toggleSettings(false));
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (!byId("settingsPanel").hidden) toggleSettings(false);
+  else if (selection.length) tellPage(guest.getSelectionScript([]));
 });
 
 function changeSettings(change) {
   settings = normalizeSettings({ ...settings, ...change });
   renderSettings();
+  renderActions();
   let stored = false;
   try { stored = saveSettings(localStorage, settings); } catch (_error) { /* reported below */ }
-  if (!stored) setStatus("Settings apply for this session only.");
+  if (!stored) setStatus("Options apply for this session only.");
 }
 for (const key of tagControls) byId(key).addEventListener("change", (event) => changeSettings({ [key]: event.target.checked }));
 byId("formatSelect").addEventListener("change", (event) => changeSettings({ format: event.target.value }));
-byId("resetSettingsButton").addEventListener("click", () => changeSettings(DEFAULT_SETTINGS));
 window.addEventListener("unhandledrejection", (event) => setStatus(`Plugin error: ${event.reason?.message || event.reason}`, true));
 
+byId("techniqueGroup").append(...GROUPS.map(({ id, label }) => new window.Option(`${label} (${listTechniques(id).length})`, id)));
 renderSettings();
+renderSection();
 renderTechniques();
 renderActions();
 if (typeof eagle === "undefined") {
-  showMessage("Eagle is unavailable.");
+  showCover("Eagle is unavailable.");
 } else {
   eagle.onPluginCreate((plugin) => {
-    if (typeof view.loadURL !== "function") { showMessage("This Eagle version cannot open Genery. Update Eagle and try again."); return; }
+    if (typeof view.loadURL !== "function") { showCover("This Eagle version cannot open Genery. Update Eagle and try again."); return; }
     view.setAttribute("preload", pathToFileURL(path.join(plugin.path, "js", "webview-preload.js")).href);
     view.setAttribute("src", `${ORIGIN}/gallery`);
     void refreshTarget();

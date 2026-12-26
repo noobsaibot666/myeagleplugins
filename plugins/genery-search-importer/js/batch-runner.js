@@ -32,7 +32,7 @@ function createBatchRunner({ saveOne, onUpdate = () => {} }) {
         result = { ok: false, code: "failed", message: error instanceof Error ? error.message : String(error) };
       }
       if (result.ok) progress.done += 1; else progress.failed += 1;
-      notify({ job, state: result.ok ? "saved" : "error", message: result.message });
+      notify({ job, state: result.ok ? "saved" : "error", message: result.message, code: result.code });
       if (!result.ok && STOPS_BATCH.has(result.code)) skipRest(result.message);
     }
     running = false;

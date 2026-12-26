@@ -31,6 +31,7 @@ function describeLocation(value) {
   return {
     onGenery: Boolean(url),
     technique,
+    onTechniques: /^\/effects(\/|$)/.test(url?.pathname || ""),
     searchTerm: (url?.searchParams.get("query") || "").trim(),
     // Selected cards only exist on the page they were picked on.
     pageKey: url ? url.pathname + url.search : "",

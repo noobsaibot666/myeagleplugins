@@ -1,4 +1,4 @@
-/* global CSS, CSSStyleRule, Element, HTMLAnchorElement, KeyboardEvent, MouseEvent, MutationObserver, URL, crypto, fetch, location, setTimeout, clearTimeout */
+/* global CSS, CSSStyleRule, Element, HTMLAnchorElement, KeyboardEvent, MouseEvent, MutationObserver, PerformanceObserver, URL, crypto, fetch, location, setTimeout, clearTimeout, setInterval, performance */
 "use strict";
 
 /**
@@ -16,7 +16,7 @@ function installGenery() {
   const CARD = "[data-qdrant-id].masonry_grid-masonry-card";
   const MEDIA_FILE = /\.(jpe?g|png|webp|avif|gif|mp4|mov|webm)$/i;
   const LABELS = { image: /^Image(?!\s*HD)/i, "image-hd": /^Image\s*HD/i, video: /^Video/i, gif: /^GIF/i };
-  const FAILURE = /(Failed to (download|fetch|convert)|Unable to (download|fetch)|Download unavailable|not available yet|GIF is too long)[^.]{0,80}/i;
+  const FAILURE = /(Download failed|Failed to (download|fetch|convert)|Unable to (download|fetch)|Download unavailable|not available yet|GIF is too long)[^.]{0,80}/i;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // --- Colours -------------------------------------------------------------
@@ -165,42 +165,139 @@ function installGenery() {
   for (const type of ["pointerdown", "pointerup"]) document.addEventListener(type, noteIntent, true);
   document.addEventListener("contextmenu", (event) => { contextCard = cardOf(event.target); }, true);
 
-  // --- Selecting and quick save --------------------------------------------
-  const selected = new Set();
-  let selecting = false;
-  const marks = addStyle("");
+  // --- Only the shots --------------------------------------------------------
+  // Everything around the grid is hidden. What Genery puts right below the grid
+  // stays, because its loading, error and sign-up messages appear there.
+  const GRID = ".masonry_grid-root";
+  /** Genery's loading, error and sign-up messages follow one of these wrappers and must stay visible. */
+  /** The clip that plays over a hovered shot lives in a floating box next to the grid. */
+  const NOT_PLAYER = ':not([style*="z-index"])';
+  const LIST = ':is([class~="@container"], .contents)';
   addStyle(`
-    html.eagle-selecting ${CARD}, html.eagle-selecting ${CARD} * { cursor: copy !important; }
-    #eagle-genery-save { position:fixed; z-index:2147483000; display:grid; place-items:center; width:34px; height:34px; padding:0;
-      border:1px solid #ffffff99; border-radius:50%; background:#25272de6; color:#fff; font:600 18px/1 sans-serif; cursor:pointer; box-shadow:0 3px 12px #0008; }
+    html.eagle-clean .main-layout-header { position:fixed !important; top:0; opacity:0 !important; pointer-events:none !important; }
+    html.eagle-clean .main-layout-container > :not(#main-body):not(.main-layout-header),
+    html.eagle-clean body > div > footer, html.eagle-clean .nav_bottom-root,
+    html.eagle-clean body .pointer-events-none.fixed.inset-x-2.bottom-4,
+    html.eagle-clean div:has(> .slick-slider):has(~ .main-layout-container),
+    html.eagle-clean #main-body :has(~ * ${GRID})${NOT_PLAYER}, html.eagle-clean #main-body :has(~ ${GRID})${NOT_PLAYER},
+    html.eagle-clean #main-body :has(${GRID}):not(${LIST}) ~ *${NOT_PLAYER},
+    html.eagle-clean #main-body ${LIST}:has(${GRID}) ~ button,
+    html.eagle-clean #main-body .pointer-events-none.bottom-2 {
+      /* Genery forces display on some of these from a CSS layer, which outranks this sheet. */
+      display:none !important; position:absolute !important; visibility:hidden !important; pointer-events:none !important; }
+    html.eagle-clean ${GRID} .masonry_grid-masonry-card:not([data-qdrant-id]) { visibility:hidden; }
+    html.eagle-clean #main-body { padding:8px 6px 90px; }
+    html.eagle-clean ${GRID} { min-height:0 !important; }
+    html[data-eagle-end] #main-body .h-px::after { display:block; padding:26px 0; color:#8b8e95; font:15px system-ui,sans-serif; text-align:center; content:attr(data-eagle-end); }
+    [data-download-plate] { opacity:0 !important; pointer-events:none !important; }
+    html.eagle-clean button[aria-label="Open Alien assistant"] { visibility:hidden !important; }
+    html.eagle-saving [role="menu"] { opacity:0 !important; }
+    ::-webkit-scrollbar { width:10px; } ::-webkit-scrollbar-thumb { border:2px solid transparent; border-radius:9px; background:#55585e; background-clip:content-box; }
+    ${CARD}, ${CARD} * { cursor:pointer !important; }
+    #eagle-genery-save { position:fixed; z-index:40; display:grid; place-items:center; width:46px; height:46px; padding:0;
+      border:0; border-radius:12px; background:#17181af0; color:#fff; font:600 23px/1 -apple-system, "Segoe UI", sans-serif; cursor:pointer; }
     #eagle-genery-save[hidden] { display:none; }
     #eagle-genery-save:hover { background:#5576ff; }
     #eagle-genery-save[data-state=saving] { color:#ffcf8a; }
     #eagle-genery-save[data-state=saved] { background:#28643f; }
-    #eagle-genery-save[data-state=error] { background:#71352e; }
+    #eagle-genery-save[data-state=error] { background:#8a3a30; }
   `);
+  function setClean() {
+    document.documentElement.classList.toggle("eagle-clean", /^\/(gallery|search|effects)?(\/|$)/.test(location.pathname));
+  }
+  const loginButton = () => Array.from(document.querySelectorAll(".main-layout-header button, .main-layout-header a"))
+    .find((button) => /^log in$/i.test(button.textContent.trim()));
+  let signedIn = null;
+  function reportAccount() {
+    // While Genery is still checking the session it shows neither button.
+    const next = document.querySelector('.main-layout-header button[aria-label="Account"]') ? true : loginButton() ? false : null;
+    if (next === null) return;
+    if (next !== signedIn) host.send("account", { signedIn: next });
+    signedIn = next;
+  }
 
-  function renderSelection() {
-    const bodies = [...selected].map((id) => `[data-qdrant-id="${CSS.escape(id)}"] .masonry_grid-masonry-card-body`);
-    marks.textContent = bodies.length ? `${bodies.join(",")}{box-shadow:0 0 0 4px #5576ff;filter:brightness(.72)}` : "";
+  // --- Loading more ----------------------------------------------------------
+  // Genery asks for more shots when a marker below the grid comes into view, but only once: after a
+  // failed request nothing happens until the marker leaves the view. Hiding it briefly starts it again.
+  // Genery still decides whether there is more. Guests are left alone, as they get its sign-up message.
+  const END = "eagleEnd";
+  let endHeight = 0;
+  let endChecked = 0;
+  let checkingEnd = false;
+  async function checkEnd(byUser) {
+    const marker = /** @type {HTMLElement|null} */ (document.querySelector("#main-body .h-px"));
+    const height = document.documentElement.scrollHeight;
+    const root = document.documentElement;
+    if (height !== endHeight && root.dataset[END]) { delete root.dataset[END]; marker?.removeAttribute("data-eagle-end"); return; }
+    if (checkingEnd || root.classList.contains("eagle-saving") || !marker || signedIn !== true || !document.querySelector(CARD)) return;
+    if (window.scrollY + window.innerHeight < height - 200) return;
+    if (byUser ? Date.now() - endChecked < 2500 : height === endHeight) return;
+    const loading = () => Array.from(marker.parentElement?.children || [])
+      .some((node) => node !== marker && node.tagName === "DIV" && !node.querySelector(GRID) && node.getBoundingClientRect().height > 10);
+    if (loading()) return;
+    checkingEnd = true;
+    try {
+      const shots = document.querySelector(GRID)?.getBoundingClientRect().height;
+      const grown = () => document.querySelector(GRID)?.getBoundingClientRect().height !== shots;
+      marker.style.display = "none";
+      await sleep(150);
+      marker.style.display = "";
+      let asked = false;
+      for (let waited = 0; waited < 12000 && marker.isConnected && !grown(); waited += 100) {
+        await sleep(100);
+        if (loading()) asked = true;
+        else if (asked || waited >= 600) break;
+      }
+      // React may need a moment to place the shots that just arrived.
+      if (asked) await sleep(300);
+      if (!marker.isConnected || grown()) return;
+      marker.setAttribute("data-eagle-end", asked ? "Genery did not send more shots. Scroll down to try again." : "That is everything Genery has here.");
+      root.dataset[END] = "1";
+    } finally {
+      endHeight = document.documentElement.scrollHeight;
+      endChecked = Date.now();
+      checkingEnd = false;
+    }
+  }
+  window.addEventListener("wheel", (event) => { if (event.deltaY > 0) void checkEnd(true); }, { passive: true });
+
+  // --- Selecting and quick save --------------------------------------------
+  const selected = new Set();
+  const states = new Map();
+  /** Genery removes shots that are scrolled away, so remember where each one was. */
+  const positions = new Map();
+  const marks = addStyle("");
+  const remember = (card) => positions.set(idOf(card), window.scrollY + card.getBoundingClientRect().top);
+
+  function renderMarks() {
+    const rule = (ids, suffix, css) => (ids.length
+      ? `${ids.map((id) => `[data-qdrant-id="${CSS.escape(id)}"] .masonry_grid-masonry-card-body${suffix}`).join(",")}{${css}}` : "");
+    const saved = [...states].filter(([, state]) => state === "saved").map(([id]) => id);
+    marks.textContent = rule([...selected], "", "box-shadow:0 0 0 5px #5576ff;")
+      + rule(saved, "::after", "content:'✓';position:absolute;top:10px;right:10px;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#28643f;color:#fff;font:600 16px/1 sans-serif;");
   }
   function selectionChanged() {
-    renderSelection();
+    renderMarks();
     host.send("selection", { ids: [...selected] });
   }
 
   document.addEventListener("click", (event) => {
-    if (!selecting || !event.isTrusted) return;
-    const card = cardOf(event.target);
+    const card = event.isTrusted ? cardOf(event.target) : null;
     if (!card) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     const id = idOf(card);
+    remember(card);
     if (!selected.delete(id)) selected.add(id);
     selectionChanged();
   }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.isTrusted && event.key === "Escape" && selected.size && !document.querySelector('[role="dialog"],[role="menu"]')) {
+      selected.clear();
+      selectionChanged();
+    }
+  });
 
-  const states = new Map();
   let hovered = "";
   const quick = document.createElement("button");
   quick.id = "eagle-genery-save";
@@ -212,22 +309,24 @@ function installGenery() {
     const state = states.get(hovered) || "idle";
     quick.dataset.state = state;
     quick.textContent = { saving: "…", saved: "✓", error: "↻" }[state] || "↓";
-    quick.title = { saving: "Saving to Eagle", saved: "Saved to Eagle. Click to save again", error: "Retry save to Eagle" }[state] || "Save to Eagle";
+    quick.title = { saving: "Saving to Eagle", saved: "Saved. Click to save again", error: "Try again" }[state] || "Save to Eagle";
     quick.setAttribute("aria-label", quick.title);
     quick.disabled = state === "saving";
   }
   const hideQuick = () => { quick.hidden = true; hovered = ""; };
   document.addEventListener("mouseover", (event) => {
     if (event.target === quick) return;
-    const card = selecting ? null : cardOf(event.target);
+    const card = cardOf(event.target);
     if (!card) return hideQuick();
     const box = card.getBoundingClientRect();
     hovered = idOf(card);
-    quick.style.left = `${box.left + box.width / 2 - 17}px`;
-    quick.style.top = `${Math.min(box.bottom - 52, window.innerHeight - 44)}px`;
+    remember(card);
+    quick.style.left = `${box.right - 66}px`;
+    quick.style.top = `${Math.min(box.bottom, window.innerHeight) - 66}px`;
     quick.hidden = false;
     renderQuick();
   }, true);
+  document.addEventListener("mouseleave", hideQuick);
   window.addEventListener("scroll", hideQuick, { capture: true, passive: true });
   quick.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -252,18 +351,59 @@ function installGenery() {
     for (const type of ["keydown", "keyup"]) target.dispatchEvent(new KeyboardEvent(type, { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
   }
 
+  // Opening the menu makes Genery load the shot's details. Until they arrive its entries point to
+  // stand-ins: a streaming playlist for the clip and a smaller picture for the image.
+  const DETAILS_FRESH = 4 * 60 * 1000;
+  const detailsLoaded = new Map();
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      const id = /\/search\/metadata\/([^/?#]+)/.exec(entry.name)?.[1];
+      if (id) detailsLoaded.set(decodeURIComponent(id), entry.startTime + entry.duration);
+    }
+  }).observe({ type: "resource", buffered: true });
+  const hasDetails = (id) => detailsLoaded.has(id) && performance.now() - detailsLoaded.get(id) < DETAILS_FRESH;
+
+  // Genery's own "start minimised" choice: its progress window stays away, and the plugin shows progress.
+  try { window.localStorage.setItem("genery:downloads:start-minimised", "1"); } catch (_error) { /* the window is minimised below */ }
+  const isProgressWindow = (dialog) => dialog.getAttribute("aria-label") === "Download in progress" || /^\s*Download in progress/.test(dialog.textContent || "");
+  const press = (box, label) => /** @type {HTMLElement|null} */ (box.querySelector(`button[aria-label="${label}"]`))?.click();
+  let percent = null;
+  setInterval(() => {
+    for (const dialog of dialogs().filter(isProgressWindow)) press(dialog, "Minimise");
+    const plate = document.querySelector("[data-download-plate]");
+    const text = plate?.querySelector("[data-plate-percent]")?.textContent;
+    const next = text ? Number(text) : null;
+    if (next !== percent) host.send("progress", { percent: next });
+    percent = next;
+    // Failures are reported by the plugin, so do not leave them behind in the hidden plate.
+    if (!job && plate) press(plate, "Dismiss");
+  }, 250);
+  // Genery asks before leaving during a download. This window cannot show that question and would ignore the click.
+  window.addEventListener("beforeunload", (event) => event.stopImmediatePropagation(), true);
+
   async function save(id, kind) {
     if (job) return { ok: false, code: "busy", message: "Another save is still running." };
-    const card = findCard(id);
-    if (!card) return { ok: false, code: "missing", message: "The shot is no longer on this page." };
     /** @type {any} */
-    const current = { kind, meta: cardMeta(card) };
+    const current = { kind, meta: pageMeta() };
     const result = new Promise((resolve) => { current.settle = resolve; });
     job = current;
     let timer;
     let observer;
+    const scrollBefore = window.scrollY;
+    let given = false;
+    const giveBack = () => {
+      if (given) return;
+      given = true;
+      window.scrollTo(0, scrollBefore);
+      document.documentElement.classList.remove("eagle-saving");
+    };
+    document.documentElement.classList.add("eagle-saving");
     try {
-      card.scrollIntoView({ block: "center" });
+      if (!findCard(id) && positions.has(id)) window.scrollTo(0, positions.get(id) - window.innerHeight / 3);
+      const card = await until(() => findCard(id), 5000);
+      if (!card) return { ok: false, code: "missing", message: "The shot is no longer on this page." };
+      const place = card.getBoundingClientRect();
+      if (place.top < 0 || place.top > window.innerHeight - 80) card.scrollIntoView({ block: "center" });
       const body = await until(() => card.querySelector(".masonry_grid-masonry-card-body"), 3000);
       if (!body) return { ok: false, code: "missing", message: "The shot did not load." };
       current.meta = cardMeta(card);
@@ -272,14 +412,20 @@ function installGenery() {
         bubbles: true, cancelable: true, button: 2, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
       }));
       if (!await until(() => menuItem("image"), 3000)) {
-        return { ok: false, code: "signin", message: "Genery did not open its download menu. Sign in to Genery, then save again." };
+        return { ok: false, code: "signin", message: "Sign in to Genery to save shots." };
+      }
+      const slow = kind === "video" || kind === "gif";
+      if (!hasDetails(id)) {
+        await until(() => hasDetails(id), slow ? 12000 : 5000);
+        // Genery still has to put the new addresses into its menu.
+        await sleep(300);
       }
       const item = await until(() => { const entry = menuItem(kind); return entry && entry.getAttribute("aria-disabled") !== "true" ? entry : null; }, 10000);
       if (!item) { closeMenu(); return { ok: false, code: "unavailable", message: "Genery does not offer this format for the shot." }; }
 
       const before = new Set(dialogs());
       observer = new MutationObserver((records) => {
-        const upsell = dialogs().find((dialog) => !before.has(dialog) && !dialog.querySelector('[role="menu"]'));
+        const upsell = dialogs().find((dialog) => !before.has(dialog) && !isProgressWindow(dialog) && !dialog.querySelector('[role="menu"]'));
         if (upsell) return current.settle({ ok: false, code: "plan", message: "This format needs Genery Pro. Choose Image, or upgrade on Genery." });
         for (const record of records) for (const node of Array.from(record.addedNodes)) {
           const problem = FAILURE.exec(node.textContent || "");
@@ -287,13 +433,16 @@ function installGenery() {
         }
       });
       observer.observe(document.body, { childList: true, subtree: true });
-      const slow = kind === "video" || kind === "gif";
       timer = setTimeout(() => current.settle({ ok: false, code: "timeout", message: "Genery did not finish the download in time." }), slow ? 300000 : 60000);
       /** @type {HTMLElement} */ (item).click();
+      // The download goes on by itself, so give the page back right away.
+      await sleep(60);
+      giveBack();
       return await result;
     } finally {
       clearTimeout(timer);
       observer?.disconnect();
+      giveBack();
       job = null;
     }
   }
@@ -310,23 +459,56 @@ function installGenery() {
     return document.activeElement === input;
   }
 
+  /** Opens Genery's own login dialog. Its button ignores clicks until the page has started up. */
+  async function login() {
+    const dialogOpen = () => document.querySelector('[role="dialog"] input[type="password"]');
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (dialogOpen()) return true;
+      const button = /** @type {HTMLElement|null} */ (await until(() => {
+        const found = loginButton();
+        return found && Object.keys(found).some((key) => key.startsWith("__reactProps")) ? found : null;
+      }, 8000));
+      if (!button) return false;
+      button.click();
+      if (await until(dialogOpen, 3000)) return true;
+    }
+    return false;
+  }
+
+  /** Uses "Log out" in Genery's account menu, which ends the session and loads a new page. */
+  async function logout() {
+    const entry = () => Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) => /^log out$/i.test(item.textContent.trim()));
+    document.documentElement.classList.add("eagle-saving");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      /** @type {HTMLElement|null} */ (document.querySelector('.main-layout-header button[aria-label="Account"]'))?.click();
+      const item = /** @type {HTMLElement|null} */ (await until(entry, 3000));
+      if (item) { item.click(); return true; }
+    }
+    document.documentElement.classList.remove("eagle-saving");
+    return false;
+  }
+
   page.__eagleGenery = {
     save,
     focusSearch,
     cancel() { job?.settle({ ok: false, code: "cancelled", message: "Cancelled." }); },
-    setSelecting(value) {
-      selecting = Boolean(value);
-      document.documentElement.classList.toggle("eagle-selecting", selecting);
-      if (selecting) hideQuick();
-    },
+    login,
+    logout,
+    locationChanged() { setClean(); reportAccount(); },
     setSelection(ids) {
       selected.clear();
       for (const id of ids) selected.add(id);
       selectionChanged();
     },
-    setState(id, state) { states.set(id, state); renderQuick(); },
+    setState(id, state) { states.set(id, state); renderQuick(); renderMarks(); },
   };
+  // Electron exposes this API without the browser prompt behind it, so "Continue With Google" would
+  // wait forever. Without it Genery uses its normal redirect to Google's sign-in page.
+  delete (/** @type {any} */ (window)).IdentityCredential;
   repairColours();
+  setClean();
+  reportAccount();
+  setInterval(() => { reportAccount(); void checkEnd(false); }, 1000);
   return true;
 }
 
@@ -337,7 +519,9 @@ module.exports = {
   getSaveScript: (id, kind) => call("save", [id, kind]),
   getFocusSearchScript: () => call("focusSearch", []),
   getCancelScript: () => call("cancel", []),
-  getSelectingScript: (value) => call("setSelecting", [value]),
+  getLogoutScript: () => call("logout", []),
+  getLoginScript: () => call("login", []),
+  getLocationScript: () => call("locationChanged", []),
   getSelectionScript: (ids) => call("setSelection", [ids]),
   getStateScript: (id, state) => call("setState", [id, state]),
 };
