@@ -189,6 +189,8 @@ function installGenery() {
     html.eagle-clean #main-body { padding:8px 6px 90px; }
     html.eagle-clean ${GRID} { min-height:0 !important; }
     html[data-eagle-end] #main-body .h-px::after { display:block; padding:26px 0; color:#8b8e95; font:15px system-ui,sans-serif; text-align:center; content:attr(data-eagle-end); }
+    /* Genery hides the scrollbar while a menu is open, which would resize the whole grid. */
+    html.eagle-clean { overflow-y:scroll !important; }
     [data-download-plate] { opacity:0 !important; pointer-events:none !important; }
     html.eagle-clean button[aria-label="Open Alien assistant"] { visibility:hidden !important; }
     html.eagle-saving [role="menu"] { opacity:0 !important; }
@@ -391,19 +393,20 @@ function installGenery() {
     let observer;
     const scrollBefore = window.scrollY;
     let given = false;
+    let moved = false;
     const giveBack = () => {
       if (given) return;
       given = true;
-      window.scrollTo(0, scrollBefore);
+      if (moved) window.scrollTo(0, scrollBefore);
       document.documentElement.classList.remove("eagle-saving");
+      if (moved) host.send("still", { on: false });
     };
     document.documentElement.classList.add("eagle-saving");
     try {
-      if (!findCard(id) && positions.has(id)) window.scrollTo(0, positions.get(id) - window.innerHeight / 3);
+      // Shots far out of view are not in the page, so it has to scroll there for a moment.
+      if (!findCard(id) && positions.has(id)) { moved = true; window.scrollTo(0, positions.get(id) - window.innerHeight / 3); }
       const card = await until(() => findCard(id), 5000);
       if (!card) return { ok: false, code: "missing", message: "The shot is no longer on this page." };
-      const place = card.getBoundingClientRect();
-      if (place.top < 0 || place.top > window.innerHeight - 80) card.scrollIntoView({ block: "center" });
       const body = await until(() => card.querySelector(".masonry_grid-masonry-card-body"), 3000);
       if (!body) return { ok: false, code: "missing", message: "The shot did not load." };
       current.meta = cardMeta(card);
@@ -489,6 +492,8 @@ function installGenery() {
   }
 
   page.__eagleGenery = {
+    /** True when saving this shot has to scroll the page. */
+    mustScroll(id) { return !findCard(id) && positions.has(id); },
     save,
     focusSearch,
     cancel() { job?.settle({ ok: false, code: "cancelled", message: "Cancelled." }); },
@@ -517,6 +522,7 @@ const call = (method, args) => `window.__eagleGenery ? window.__eagleGenery.${me
 module.exports = {
   getInstallScript: () => `(${installGenery.toString()})()`,
   getSaveScript: (id, kind) => call("save", [id, kind]),
+  getMustScrollScript: (id) => call("mustScroll", [id]),
   getFocusSearchScript: () => call("focusSearch", []),
   getCancelScript: () => call("cancel", []),
   getLogoutScript: () => call("logout", []),

@@ -4,7 +4,7 @@
 // @ts-expect-error Electron's types are not part of the workspace dependencies.
 const { contextBridge, ipcRenderer } = require("electron");
 
-const TYPES = ["begin", "chunk", "end", "abort", "intent", "selection", "quick-save", "account", "progress"];
+const TYPES = ["begin", "chunk", "end", "abort", "intent", "selection", "quick-save", "account", "progress", "still"];
 
 contextBridge.exposeInMainWorld("eagleGeneryHost", {
   /** @param {unknown} type @param {unknown} payload @param {unknown} [data] */

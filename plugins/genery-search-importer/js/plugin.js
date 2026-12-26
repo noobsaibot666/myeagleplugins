@@ -241,6 +241,23 @@ const waitForTransfer = (id) => new Promise((resolve) => {
   if (settled.has(id)) { resolve(settled.get(id)); settled.delete(id); } else waiting.set(id, resolve);
 });
 
+let stillTimer = 0;
+/** Holds a picture of the page over it while saving has to scroll to a shot and back. */
+async function showStill() {
+  const picture = await view.capturePage();
+  if (picture.isEmpty()) return;
+  byId("still").src = picture.toDataURL();
+  await byId("still").decode();
+  byId("still").hidden = false;
+  window.clearTimeout(stillTimer);
+  stillTimer = window.setTimeout(hideStill, 15000);
+}
+function hideStill() {
+  window.clearTimeout(stillTimer);
+  byId("still").hidden = true;
+  byId("still").removeAttribute("src");
+}
+
 const incoming = createIncomingFiles({
   onFile: async (file) => {
     const fromBatch = activeJob?.format === file.kind && activeJob.itemId === file.meta.itemId ? activeJob : null;
@@ -269,6 +286,7 @@ const batch = createBatchRunner({
       activeJob = { ...job, leave: () => resolve({ ok: false, code: "cancelled", message: "The page changed before the shot was saved." }) };
     });
     try {
+      if (await runInPage(guest.getMustScrollScript(job.itemId)).catch(() => false)) await showStill().catch(() => { /* scrolls visibly instead */ });
       const saving = runInPage(guest.getSaveScript(job.itemId, job.format)).catch(() => null);
       const result = /** @type {any} */ (await Promise.race([saving, left]))
         || { ok: false, code: "failed", message: "Genery is not ready. Reload from the ⋯ menu and try again." };
@@ -322,6 +340,10 @@ view.addEventListener("ipc-message", (event) => {
     // A page only reports again after a change or a reload, so this is the answer to the logout.
     if (logoutTimer) logoutEnded(!next);
     renderActions();
+  } else if (type === "still") {
+    // Give the page a moment to draw the shots it is back at.
+    window.clearTimeout(stillTimer);
+    stillTimer = window.setTimeout(hideStill, 300);
   } else if (type === "progress") {
     filePercent = Number.isFinite(payload?.percent) ? Math.min(100, Math.max(0, payload.percent)) : null;
     renderProgress();
@@ -350,7 +372,7 @@ view.addEventListener("dom-ready", async () => {
   window.clearTimeout(coverTimer);
   coverTimer = window.setTimeout(() => showCover(""), 250);
 });
-view.addEventListener("did-navigate", () => { selection = []; filePercent = null; incoming.abortAll(); activeJob?.leave(); locationChanged(); checkGoogleSignIn(); });
+view.addEventListener("did-navigate", () => { selection = []; filePercent = null; hideStill(); incoming.abortAll(); activeJob?.leave(); locationChanged(); checkGoogleSignIn(); });
 view.addEventListener("did-navigate-in-page", (event) => { if (event.isMainFrame) { locationChanged(); checkGoogleSignIn(); } });
 view.addEventListener("did-fail-load", (event) => {
   // -3 is an aborted load, for example when another link was clicked first.

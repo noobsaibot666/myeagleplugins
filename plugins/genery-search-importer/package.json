@@ -1,6 +1,6 @@
 {
   "name": "eagle-genery-search-importer",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "Browse Genery and its Visual Techniques Library in Eagle and save stills, clips and GIFs.",
   "scripts": {

@@ -35,6 +35,7 @@ input::placeholder { color: #8b8e95; }
 .technique-list p { margin: 8px 11px; color: #8b8e95; }
 .view { position: relative; flex: 1 1 auto; min-width: 0; }
 webview { position: absolute; inset: 0; width: 100%; height: 100%; }
+.still { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #101010; color: #8b8e95; }
 .cover p { margin: 0; }
 .overlay { position: absolute; right: 0; bottom: 16px; left: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
